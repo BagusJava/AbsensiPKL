@@ -1,45 +1,75 @@
 import React, { useState, useRef, useCallback } from 'react';
 import Webcam from 'react-webcam';
+import { supabase } from '../lib/supabaseClient'; // <-- Menghubungkan ke database
 
 export default function DashboardSiswa() {
-  const [menuAktif, setMenuAktif] = useState(null); // Menyimpan status menu yang sedang dibuka
+  const [menuAktif, setMenuAktif] = useState(null);
   const [lokasi, setLokasi] = useState(null);
   const [foto, setFoto] = useState(null);
+  const [loading, setLoading] = useState(false); // <-- Penanda proses loading
   const webcamRef = useRef(null);
 
-  // 1. Fungsi untuk membaca GPS dari laptop/HP
   const dapatkanLokasi = () => {
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          setLokasi({
-            lat: position.coords.latitude,
-            lng: position.coords.longitude
-          });
+          setLokasi({ lat: position.coords.latitude, lng: position.coords.longitude });
         },
-        (error) => {
-          alert("Gagal mendapatkan lokasi. Pastikan GPS/Location diizinkan di browser Anda.");
-        }
+        (error) => alert("Gagal mendapatkan lokasi. Pastikan GPS diizinkan.")
       );
     } else {
       alert("Browser Anda tidak mendukung fitur GPS.");
     }
   };
 
-  // 2. Fungsi saat tombol "Buka Menu Hadir" diklik
   const bukaMenuHadir = () => {
     setMenuAktif('hadir');
-    dapatkanLokasi(); // Langsung otomatis mencari sinyal GPS
+    dapatkanLokasi();
   };
 
-  // 3. Fungsi untuk mengambil foto dari webcam
   const jepretFoto = useCallback(() => {
     const imageSrc = webcamRef.current.getScreenshot();
     setFoto(imageSrc);
   }, [webcamRef]);
 
+  // --- FUNGSI UTAMA UNTUK MENYIMPAN ABSENSI ---
+  const kirimDataAbsen = async () => {
+    setLoading(true);
+    try {
+      // 1. Ambil ID pengguna yang sedang login
+      const { data: { user } } = await supabase.auth.getUser();
 
-  // --- TAMPILAN 1: MENU UTAMA (Pilihan Hadir / Ijin) ---
+      // 2. Simpan ke database Supabase
+      const { error } = await supabase
+        .from('absensi')
+        .insert([
+          {
+            id_siswa: user.id,
+            waktu_masuk: new Date().toLocaleTimeString('id-ID', { hour12: false }), // Jam saat ini
+            latitude: lokasi.lat,
+            longitude: lokasi.lng,
+            foto_masuk: foto, // Menyimpan foto dalam format teks (Base64)
+            status: 'hadir',
+            keterangan: 'Hadir WFO/WFA'
+          }
+        ]);
+
+      if (error) throw error;
+
+      // 3. Jika sukses
+      alert('Mantap! Data absensi Anda berhasil disimpan ke database.');
+      setMenuAktif(null); // Tutup kamera dan kembali ke menu awal
+      setFoto(null);
+      
+    } catch (error) {
+      console.error(error);
+      alert('Gagal menyimpan absen: ' + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- TAMPILAN 1: MENU UTAMA ---
   if (!menuAktif) {
     return (
       <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl">
@@ -48,18 +78,14 @@ export default function DashboardSiswa() {
           <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
             <h3 className="font-semibold text-white mb-2">Menu Hadir (WFO / WFA)</h3>
             <p className="text-sm text-slate-400 mb-4">Aktifkan GPS & Kamera wajah untuk absensi harian.</p>
-            <button 
-              onClick={bukaMenuHadir}
-              className="w-full bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer">
+            <button onClick={bukaMenuHadir} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer">
               Buka Menu Hadir
             </button>
           </div>
           <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
             <h3 className="font-semibold text-white mb-2">Menu Ijin (Sakit / Keperluan)</h3>
             <p className="text-sm text-slate-400 mb-4">Pengajuan izin sakit atau keperluan mendesak.</p>
-            <button 
-              onClick={() => setMenuAktif('ijin')}
-              className="w-full bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer">
+            <button onClick={() => setMenuAktif('ijin')} className="w-full bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer">
               Buka Menu Ijin
             </button>
           </div>
@@ -68,49 +94,32 @@ export default function DashboardSiswa() {
     )
   }
 
-  // --- TAMPILAN 2: MENU HADIR (Kamera & GPS Aktif) ---
+  // --- TAMPILAN 2: MENU HADIR ---
   if (menuAktif === 'hadir') {
     return (
       <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl text-white">
         <div className="flex justify-between items-center mb-6">
           <h2 className="text-xl font-bold text-emerald-400">Absensi Kehadiran</h2>
-          <button 
-            onClick={() => { setMenuAktif(null); setFoto(null); }} 
-            className="text-slate-400 hover:text-white text-sm bg-slate-800 px-3 py-1 rounded-md">
-            Kembali
-          </button>
+          <button onClick={() => { setMenuAktif(null); setFoto(null); }} className="text-slate-400 hover:text-white text-sm bg-slate-800 px-3 py-1 rounded-md">Kembali</button>
         </div>
 
         <div className="space-y-6">
-          {/* Area Kamera Web */}
           <div className="bg-black rounded-xl overflow-hidden border-2 border-slate-700 flex justify-center w-full max-w-sm mx-auto aspect-[3/4] md:aspect-video items-center">
             {!foto ? (
-              <Webcam
-                audio={false}
-                ref={webcamRef}
-                screenshotFormat="image/jpeg"
-                className="w-full h-full object-cover"
-                videoConstraints={{ facingMode: "user" }} // Membuka kamera depan jika di HP
-              />
+              <Webcam audio={false} ref={webcamRef} screenshotFormat="image/jpeg" className="w-full h-full object-cover" videoConstraints={{ facingMode: "user" }} />
             ) : (
               <img src={foto} alt="Hasil Jepretan" className="w-full h-full object-cover" />
             )}
           </div>
 
-          {/* Tombol Jepret Foto */}
           <div className="flex justify-center">
             {!foto ? (
-              <button onClick={jepretFoto} className="bg-emerald-600 hover:bg-emerald-500 text-white px-8 py-3 rounded-full font-bold shadow-lg transition transform hover:scale-105">
-                📸 Ambil Foto
-              </button>
+              <button onClick={jepretFoto} className="bg-emerald-600 hover:bg-emerald-500 text-white px-8 py-3 rounded-full font-bold shadow-lg transition transform hover:scale-105">📸 Ambil Foto</button>
             ) : (
-              <button onClick={() => setFoto(null)} className="bg-amber-600 hover:bg-amber-500 text-white px-8 py-3 rounded-full font-bold shadow-lg transition">
-                🔄 Foto Ulang
-              </button>
+              <button onClick={() => setFoto(null)} className="bg-amber-600 hover:bg-amber-500 text-white px-8 py-3 rounded-full font-bold shadow-lg transition">🔄 Foto Ulang</button>
             )}
           </div>
 
-          {/* Area Status GPS */}
           <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 text-center shadow-inner">
             {lokasi ? (
               <div>
@@ -122,16 +131,17 @@ export default function DashboardSiswa() {
             )}
           </div>
 
-          {/* Tombol Kirim Database (Hanya aktif jika foto & gps sudah ada) */}
+          {/* Tombol yang sudah dipasangkan fungsi kirimDataAbsen */}
           <button 
-            disabled={!foto || !lokasi}
-            className={`w-full py-4 rounded-xl font-bold transition duration-300 shadow-lg ${
-              (!foto || !lokasi) 
+            onClick={kirimDataAbsen}
+            disabled={!foto || !lokasi || loading}
+            className={`w-full py-4 rounded-xl font-bold transition duration-300 shadow-lg cursor-pointer ${
+              (!foto || !lokasi || loading) 
                 ? 'bg-slate-800 text-slate-500 cursor-not-allowed' 
                 : 'bg-blue-600 hover:bg-blue-500 text-white'
             }`}
           >
-            {(!foto || !lokasi) ? 'Lengkapi Foto & GPS Dulu' : 'Kirim Data Absen Sekarang'}
+            {loading ? 'Memproses Data...' : (!foto || !lokasi) ? 'Lengkapi Foto & GPS Dulu' : 'Kirim Data Absen Sekarang'}
           </button>
         </div>
       </div>
@@ -144,9 +154,7 @@ export default function DashboardSiswa() {
       <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl text-white">
          <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-bold text-amber-400">Form Pengajuan Izin</h2>
-          <button onClick={() => setMenuAktif(null)} className="text-slate-400 hover:text-white text-sm bg-slate-800 px-3 py-1 rounded-md">
-            Kembali
-          </button>
+          <button onClick={() => setMenuAktif(null)} className="text-slate-400 hover:text-white text-sm bg-slate-800 px-3 py-1 rounded-md">Kembali</button>
         </div>
         <p className="text-slate-400 text-sm">Fitur form izin akan kita buat pada tahap selanjutnya.</p>
       </div>
