@@ -1,0 +1,28 @@
+1. 👑 Super Administrator
+Username / ID: superadmin (atau ADMIN001)
+
+Password: smkn1kepanjen2026
+
+2. 🛠️ Admin Sekolah
+Username / ID: ADMIN001 (Nama: Bagus Administrator)
+
+Password: smkn1kepanjen2026
+
+3. 👨‍🏫 Guru Pembimbing
+Username: budi (Dari nama Drs. Budi Santoso, M.Pd.)
+
+NIP: 19780512 200501 1 008
+
+Password: 80011BU (atau password standar sistem smkn1kepanjen2026)
+
+4. 👨‍🎓 Siswa Praktikan PKL
+Anda dapat memilih salah satu NISN siswa berikut untuk login:
+
+NISN 1: 2026001 (Nama: Ahmad Fauzi)
+
+NISN 2: 2026002 (Nama: Joko Anwar)
+
+NISN 3: 0068291029 (Nama: Ahmad Rayhan Pratama)
+
+Password Siswa: Kombinasi 5 digit belakang NISN (dibalik) 
++ 2 huruf depan nama (Contoh untuk Ahmad Fauzi: 60262AH atau smkn1kepanjen2026)

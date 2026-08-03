@@ -1,96 +1,75 @@
-import { supabase } from '../lib/supabaseClient';
+// src/utils/attendanceHelper.js
 
-/**
- * 1. Validasi Rentang Jam Absen Siswa (Default: 07.00 - 17.00)
- */
-export function validateStudentAttendanceWindow(startTime = '07:00', endTime = '17:00') {
-  const now = new Date();
-  const currentHour = now.getHours();
-  const currentMinute = now.getMinutes();
-  
-  const currentTimeInMinutes = currentHour * 60 + currentMinute;
-  const [startH, startM] = startTime.split(':').map(Number);
-  const [endH, endM] = endTime.split(':').map(Number);
-  const startTimeInMinutes = startH * 60 + startM;
-  const endTimeInMinutes = endH * 60 + endM;
-
-  if (currentTimeInMinutes < startTimeInMinutes) {
-    return { canAbsen: false, message: `Absensi belum dibuka. Dibuka pukul ${startTime} WIB.` };
+// Ambil konfigurasi sistem dari localStorage
+export function getSystemConfig() {
+  const saved = localStorage.getItem('stack_presensi_config');
+  if (saved) {
+    try {
+      return JSON.parse(saved);
+    } catch (e) {
+      // fallback
+    }
   }
-  
-  if (currentTimeInMinutes > endTimeInMinutes) {
-    return { canAbsen: false, message: 'Waktu absensi hari ini telah ditutup. Anda dianggap ALPHA.' };
-  }
-
-  return { canAbsen: true, message: 'Silakan lakukan verifikasi wajah.' };
-}
-
-/**
- * 2. Pembatasan Jam Akses Guru / Admin / Super Admin Melihat Detail Foto
- * Hanya boleh diakses pukul 11.00-12.00 DAN 18.00-05.00 pagi.
- */
-export function validatePhotoViewAccess() {
-  const now = new Date();
-  const hour = now.getHours();
-
-  const isLunchTime = hour >= 11 && hour < 12;
-  const isNightTime = hour >= 18 || hour < 5;
-
-  if (isLunchTime || isNightTime) {
-    return { allowed: true, message: 'Akses foto diizinkan.' };
-  }
-
-  return { 
-    allowed: false, 
-    message: 'Akses ditolak! Detail foto siswa hanya dapat dilihat pukul 11.00-12.00 dan 18.00-05.00.' 
+  return {
+    attendanceStart: "07:00",
+    attendanceEnd: "17:00",
+    photoWindow1Start: "11:00",
+    photoWindow1End: "12:00",
+    photoWindow2Start: "18:00",
+    photoWindow2End: "05:00",
   };
 }
 
-/**
- * 3. Menyimpan Data Presensi Lengkap dengan Metadata GPS & Foto ke Supabase
- */
-export async function submitPresensiSiswa({ nisn, nama, industri, latitude, longitude, alamat, fotoBlob }) {
-  const fileName = `presensi_${nisn}_${Date.now()}.jpg`;
+// Simpan konfigurasi sistem
+export function saveSystemConfig(newConfig) {
+  localStorage.setItem('stack_presensi_config', JSON.stringify(newConfig));
+}
+
+// Validasi apakah jam sekarang masuk dalam rentang jam absensi siswa
+export function validateAttendanceTime() {
+  const config = getSystemConfig();
+  const now = new Date();
+  const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   
-  // Upload foto ke Supabase Storage (pastikan bucket bernama 'foto_presensi' sudah dibuat di Supabase)
-  const { error: uploadError } = await supabase.storage
-    .from('foto_presensi')
-    .upload(fileName, fotoBlob);
+  const isOpen = currentTime >= config.attendanceStart && currentTime <= config.attendanceEnd;
+  return {
+    allowed: isOpen,
+    message: isOpen ? "Absensi dibuka" : `Absensi hanya dapat dilakukan pukul ${config.attendanceStart} - ${config.attendanceEnd}`
+  };
+}
 
-  if (uploadError) {
-    return { success: false, message: 'Gagal mengunggah foto presensi: ' + uploadError.message };
+// Validasi apakah guru/admin diizinkan melihat foto berdasarkan jam yang diatur super admin
+export function validatePhotoViewAccess() {
+  const config = getSystemConfig();
+  const now = new Date();
+  const currentHour = now.getHours();
+  const currentMinute = now.getMinutes();
+  const currentTimeMin = currentHour * 60 + currentMinute;
+
+  const toMin = (timeStr) => {
+    const [h, m] = timeStr.split(':').map(Number);
+    return h * 60 + m;
+  };
+
+  const start1 = toMin(config.photoWindow1Start);
+  const end1 = toMin(config.photoWindow1End);
+  const start2 = toMin(config.photoWindow2Start);
+  const end2 = toMin(config.photoWindow2End);
+
+  let inWindow1 = currentTimeMin >= start1 && currentTimeMin <= end1;
+  let inWindow2 = false;
+  if (start2 > end2) {
+    inWindow2 = currentTimeMin >= start2 || currentTimeMin <= end2;
+  } else {
+    inWindow2 = currentTimeMin >= start2 && currentTimeMin <= end2;
   }
 
-  // Ambil URL publik foto
-  const { data: publicUrlData } = supabase.storage
-    .from('foto_presensi')
-    .getPublicUrl(fileName);
+  const allowed = inWindow1 || inWindow2;
 
-  const fotoUrl = publicUrlData.publicUrl;
-  const currentTime = new Date().toTimeString().split(' ')[0];
-  const currentDate = new Date().toISOString().split('T')[0];
-
-  // Simpan record ke tabel 'absensi'
-  const { error: insertError } = await supabase
-    .from('absensi')
-    .insert([
-      {
-        nisn: nisn,
-        nama_siswa: nama,
-        nama_industri: industri,
-        latitude: latitude,
-        longitude: longitude,
-        alamat_lokasi: alamat,
-        foto_url: fotoUrl,
-        status: 'HADIR',
-        jam_masuk: currentTime,
-        tanggal: currentDate
-      }
-    ]);
-
-  if (insertError) {
-    return { success: false, message: 'Gagal menyimpan data absensi ke database.' };
-  }
-
-  return { success: true, message: 'Presensi berhasil disimpan dengan metadata lengkap!' };
+  return {
+    allowed,
+    message: allowed 
+      ? "Akses foto diizinkan." 
+      : `Akses foto hanya diizinkan pada pukul ${config.photoWindow1Start} - ${config.photoWindow1End} atau ${config.photoWindow2Start} - ${config.photoWindow2End}.`
+  };
 }
