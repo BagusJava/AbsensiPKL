@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Webcam from 'react-webcam';
 import { supabase } from '../lib/supabaseClient';
+// IMPORT LOGIKA 3A UNTUK VALIDASI JAM ABSEN SISWA
+import { validateStudentAttendanceWindow } from '../utils/attendanceHelper';
 import { 
   Camera, MapPin, CheckCircle2, Calendar, 
   Briefcase, Hash, ShieldCheck, X, RefreshCw, Sun, Moon, LogOut, RotateCcw,
@@ -108,7 +110,7 @@ export default function DashboardSiswa({ onLogout }) {
     setToast({ show: true, message, submessage, type });
     setTimeout(() => {
       setToast({ show: false, message: '', submessage: '', type: 'success' });
-    }, 3000);
+    }, 3500);
   };
 
   // GPS Init
@@ -132,7 +134,13 @@ export default function DashboardSiswa({ onLogout }) {
     }
   };
 
+  // REVISI LANGKAH 3A: VALIDASI RENTANG JAM ABSEN SISWA (07:00 - 17:00)
   const handleOpenPresensi = () => {
+    const timeCheck = validateStudentAttendanceWindow('07:00', '17:00');
+    if (!timeCheck.canAbsen) {
+      triggerToast("Absensi Tidak Diizinkan", timeCheck.message, "warning");
+      return; // Berhenti dan tidak membuka modal jika di luar jam 07.00 - 17.00
+    }
     setShowMethodModal(true);
   };
 
@@ -155,8 +163,15 @@ export default function DashboardSiswa({ onLogout }) {
     setImgCaptured(null);
   };
 
-  // SIMPAN PRESENSI
+  // SIMPAN PRESENSI REAL DENGAN DOUBLE CHECK 3A
   const handleSubmitPresensi = async () => {
+    // Double check jam saat tombol simpan diklik
+    const timeCheck = validateStudentAttendanceWindow('07:00', '17:00');
+    if (!timeCheck.canAbsen) {
+      triggerToast("Gagal Menyimpan Absen", timeCheck.message, "warning");
+      return;
+    }
+
     setIsSubmitting(true);
     
     const now = new Date();
@@ -189,16 +204,17 @@ export default function DashboardSiswa({ onLogout }) {
 
     } catch (err) {
       console.error("Gagal simpan presensi:", err);
+      triggerToast("Terjadi Kesalahan", "Gagal menyimpan absensi ke Supabase.", "warning");
       setIsSubmitting(false);
     }
   };
 
-  // REVISI VIDEO 1: LANGSUNG LOGOUT KE HALAMAN LOGIN
+  // REVISI LOGOUT
   const handleConfirmLogout = async () => {
     setShowLogoutModal(false);
     await supabase.auth.signOut().catch(() => {});
     if (onLogout) {
-      onLogout(); // Langsung pindah ke halaman Login
+      onLogout();
     } else {
       window.location.reload();
     }
@@ -214,9 +230,13 @@ export default function DashboardSiswa({ onLogout }) {
             <div className={`p-4 rounded-2xl shadow-2xl backdrop-blur-md border flex items-center gap-3 text-white ${
               toast.type === 'success' 
                 ? 'bg-emerald-600/95 border-emerald-400' 
-                : 'bg-blue-600/95 border-blue-400'
+                : 'bg-amber-600/95 border-amber-400'
             }`}>
-              <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
+              ) : (
+                <AlertTriangle className="w-6 h-6 flex-shrink-0 text-amber-200" />
+              )}
               <div>
                 <h4 className="font-bold text-sm tracking-tight">{toast.message}</h4>
                 {toast.submessage && <p className="text-xs opacity-90 font-medium">{toast.submessage}</p>}
@@ -227,7 +247,7 @@ export default function DashboardSiswa({ onLogout }) {
 
         <div className="max-w-4xl mx-auto space-y-6">
 
-          {/* HEADER BERSIH (GAMBAR 1 & 2 DIHAPUS SESUAI INTRUKSI) */}
+          {/* HEADER BERSIH STACK PRESENSI */}
           <header className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-black text-xl tracking-wider shadow-md shadow-blue-500/20">
@@ -239,12 +259,10 @@ export default function DashboardSiswa({ onLogout }) {
             </div>
 
             <div className="flex items-center gap-2">
-              {/* BADGE ROLE SISWA MERAH */}
               <span className="px-3 py-1 rounded-full text-xs font-black tracking-wide bg-rose-600 text-white shadow-md shadow-rose-600/20 uppercase">
                 SISWA
               </span>
 
-              {/* Sakelar Dark Mode */}
               <button
                 onClick={() => setDarkMode(!darkMode)}
                 className="p-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 transition-all"
@@ -253,7 +271,6 @@ export default function DashboardSiswa({ onLogout }) {
                 {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
               </button>
 
-              {/* Tombol Sign Out */}
               <button
                 onClick={() => setShowLogoutModal(true)}
                 className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 transition-all flex items-center gap-1.5 text-xs font-bold"
@@ -301,7 +318,7 @@ export default function DashboardSiswa({ onLogout }) {
               <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col md:flex-row items-center justify-between gap-4">
                 <div className="space-y-1 text-center md:text-left">
                   <h3 className="font-bold text-slate-900 dark:text-white">Status Kehadiran Hari Ini</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Silakan lakukan konfirmasi presensi harian Anda.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Jam Operasional Absen: 07.00 - 17.00 WIB.</p>
                 </div>
                 <button
                   onClick={handleOpenPresensi}

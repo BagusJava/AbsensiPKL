@@ -1,5 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
+// IMPORT LOGIKA 3B UNTUK PEMBATASAN JAM AKSES FOTO OLEH SUPER ADMIN
+import { validatePhotoViewAccess } from '../utils/attendanceHelper';
 import { 
   Users, CheckCircle2, AlertTriangle, Clock, Printer, 
   Sun, Moon, LogOut, Calendar, ShieldCheck, MapPin,
@@ -17,6 +19,10 @@ export default function DashboardSuperAdmin({ onLogout }) {
   
   // State Status Sistem Super Admin
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+
+  // State Modal Detail Foto Siswa (3B)
+  const [showFotoModal, setShowFotoModal] = useState(false);
+  const [selectedAbsenDetail, setSelectedAbsenDetail] = useState(null);
 
   // State Filter & Tanggal
   const todayStr = new Date().toISOString().split('T')[0];
@@ -69,16 +75,34 @@ export default function DashboardSuperAdmin({ onLogout }) {
   ]);
 
   const [rekapPresensi, setRekapPresensi] = useState([
-    { nisn: "2026001", nama: "Ahmad Fauzi", industri: "PT PJB Karangkates Malang", status: "HADIR", masuk: "06:55 WIB", ket: "Hadir WFO" },
-    { nisn: "2026002", nama: "Joko Anwar", industri: "Golden Tulip Hotel Batu", status: "HADIR", masuk: "07:10 WIB", ket: "Hadir WFA" },
-    { nisn: "0068291029", nama: "Ahmad Rayhan Pratama", industri: "CV Karya Mandiri Kepanjen", status: "HADIR", masuk: "06:48 WIB", ket: "Hadir WFO" },
-    { nisn: "2026003", nama: "Bagus Siswa Teladan", industri: "PT PJB Karangkates Malang", status: "BELUM ABSEN", masuk: "-", ket: "-" },
+    { nisn: "2026001", nama: "Ahmad Fauzi", industri: "PT PJB Karangkates Malang", status: "HADIR", masuk: "06:55 WIB", ket: "Hadir WFO", foto: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300", lat: -8.1563, lng: 112.5182 },
+    { nisn: "2026002", nama: "Joko Anwar", industri: "Golden Tulip Hotel Batu", status: "HADIR", masuk: "07:10 WIB", ket: "Hadir WFA", foto: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300", lat: -7.8821, lng: 112.5311 },
+    { nisn: "0068291029", nama: "Ahmad Rayhan Pratama", industri: "CV Karya Mandiri Kepanjen", status: "HADIR", masuk: "06:48 WIB", ket: "Hadir WFO", foto: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=300", lat: -8.1321, lng: 112.5711 },
+    { nisn: "2026003", nama: "Bagus Siswa Teladan", industri: "PT PJB Karangkates Malang", status: "BELUM ABSEN", masuk: "-", ket: "-", foto: null, lat: null, lng: null },
   ]);
 
   // Helper Toast
   const triggerToast = (msg, type = 'success') => {
     setToast({ show: true, message: msg, type });
-    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3000);
+    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3500);
+  };
+
+  // REVISI LANGKAH 3B: FUNGSI TOMBOL LIHAT FOTO DENGAN VALIDASI JAM
+  const handleBukaDetailFoto = (siswaItem) => {
+    if (siswaItem.status !== 'HADIR' || !siswaItem.foto) {
+      triggerToast("Siswa Belum Absen", "Tidak ada dokumentasi foto untuk siswa ini.", "warning");
+      return;
+    }
+
+    // Cek batasan waktu (Hanya pukul 11.00-12.00 DAN 18.00-05.00)
+    const accessCheck = validatePhotoViewAccess();
+    if (!accessCheck.allowed) {
+      triggerToast("Akses Ditolak!", accessCheck.message, "warning");
+      return;
+    }
+
+    setSelectedAbsenDetail(siswaItem);
+    setShowFotoModal(true);
   };
 
   // Handlers CRUD Action
@@ -207,7 +231,7 @@ export default function DashboardSuperAdmin({ onLogout }) {
             <div className={`p-4 rounded-2xl shadow-2xl backdrop-blur-md border flex items-center gap-3 text-white ${
               toast.type === 'success' ? 'bg-violet-600/95 border-violet-400' : 'bg-amber-600/95 border-amber-400'
             }`}>
-              <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
+              {toast.type === 'success' ? <CheckCircle2 className="w-6 h-6 flex-shrink-0" /> : <AlertTriangle className="w-6 h-6 flex-shrink-0" />}
               <h4 className="font-bold text-sm">{toast.message}</h4>
             </div>
           </div>
@@ -417,7 +441,7 @@ export default function DashboardSuperAdmin({ onLogout }) {
                         <th className="py-3 px-2">TEMPAT INDUSTRI (DUDI)</th>
                         <th className="py-3 px-2">JAM MASUK</th>
                         <th className="py-3 px-2">STATUS</th>
-                        <th className="py-3 px-2">KETERANGAN</th>
+                        <th className="py-3 px-2 text-center">FOTO ABSEN (3B)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
@@ -435,7 +459,19 @@ export default function DashboardSuperAdmin({ onLogout }) {
                               {siswa.status}
                             </span>
                           </td>
-                          <td className="py-3 px-2">{siswa.ket}</td>
+                          <td className="py-3 px-2 text-center">
+                            {siswa.status === 'HADIR' ? (
+                              <button
+                                onClick={() => handleBukaDetailFoto(siswa)}
+                                className="px-3 py-1 bg-violet-50 dark:bg-violet-950 text-violet-600 dark:text-violet-400 hover:bg-violet-100 rounded-lg font-bold text-[10px] flex items-center gap-1 mx-auto transition-all"
+                                title="Akses Jam 11-12 & 18-05"
+                              >
+                                <Eye className="w-3.5 h-3.5" /> Lihat Foto
+                              </button>
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -916,6 +952,43 @@ export default function DashboardSuperAdmin({ onLogout }) {
             </div>
           )}
 
+          {/* ==================== POP-UP MODAL LIHAT DETAIL FOTO (3B) ==================== */}
+          {showFotoModal && selectedAbsenDetail && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-violet-600" /> Detail Foto & Lokasi Siswa
+                  </h3>
+                  <button onClick={() => setShowFotoModal(false)} className="text-slate-400 hover:text-slate-600">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-900 border border-slate-700">
+                    <img src={selectedAbsenDetail.foto} alt="Foto Absen" className="w-full h-full object-cover" />
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
+                    <p><strong className="text-slate-400">Nama Siswa:</strong> <span className="font-bold text-slate-800 dark:text-slate-200">{selectedAbsenDetail.nama}</span></p>
+                    <p><strong className="text-slate-400">NISN:</strong> <span className="font-mono font-bold">{selectedAbsenDetail.nisn}</span></p>
+                    <p><strong className="text-slate-400">Tempat DUDI:</strong> <span className="font-bold">{selectedAbsenDetail.industri}</span></p>
+                    <p><strong className="text-slate-400">Jam Masuk:</strong> <span className="font-mono">{selectedAbsenDetail.masuk}</span></p>
+                    <p><strong className="text-slate-400">Koordinat GPS:</strong> <span className="font-mono">{selectedAbsenDetail.lat}, {selectedAbsenDetail.lng}</span></p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setShowFotoModal(false)}
+                  className="w-full py-3 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-2xl text-xs shadow-md transition-all"
+                >
+                  Tutup Pratinjau
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* ==================== POP-UP MODAL IMPORT FILE EXCEL ==================== */}
           {showImportModal && (
             <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -980,6 +1053,7 @@ export default function DashboardSuperAdmin({ onLogout }) {
           {showCrudModal && (
             <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white dark:bg-slate-800 w-full max-w-lg rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-6">
+                
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
                   <h3 className="font-bold text-slate-900 dark:text-white text-base capitalize">
                     {crudMode} Data {crudType}

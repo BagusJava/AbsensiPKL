@@ -1,15 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabaseClient';
+// IMPORT LOGIKA 3B UNTUK PEMBATASAN JAM AKSES FOTO OLEH GURU PEMBIMBING
+import { validatePhotoViewAccess } from '../utils/attendanceHelper';
 import { 
   Users, MapPin, CheckCircle2, Clock, Search, 
   Sun, Moon, LogOut, AlertTriangle, ShieldCheck,
-  Hash, Building2, Calendar, ChevronLeft, ChevronRight, Filter
+  Hash, Building2, Calendar, ChevronLeft, ChevronRight, Filter,
+  Eye, X
 } from 'lucide-react';
 
 export default function DashboardGuru({ onLogout }) {
   // State Tema & Logout
   const [darkMode, setDarkMode] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+
+  // State Modal Detail Foto Siswa (3B)
+  const [showFotoModal, setShowFotoModal] = useState(false);
+  const [selectedAbsenDetail, setSelectedAbsenDetail] = useState(null);
+
+  // State Toast Notifikasi
+  const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
 
   // State Data Guru
   const [guruData, setGuruData] = useState({
@@ -32,14 +42,38 @@ export default function DashboardGuru({ onLogout }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('semua'); // 'semua' | 'hadir' | 'belum' | 'izin'
 
-  // Data Dummy Presensi Harian Siswa Bimbingan
+  // Data Dummy Presensi Harian Siswa Bimbingan (Dilengkapi Data Foto & Koordinat GPS)
   const [siswaBimbingan, setSiswaBimbingan] = useState([
-    { id: 1, nama: "Ahmad Rayhan Pratama", nisn: "0068291029", industri: "PT PJB Karangkates Malang", tanggal: todayStr, jamMasuk: "06:48 WIB", metode: "WFO", status: "Hadir" },
-    { id: 2, nama: "Ahmad Fauzi", nisn: "2026001", industri: "CV Karya Mandiri Kepanjen", tanggal: todayStr, jamMasuk: "06:55 WIB", metode: "WFO", status: "Hadir" },
-    { id: 3, nama: "Joko Anwar", nisn: "2026002", industri: "Golden Tulip Hotel Batu", tanggal: todayStr, jamMasuk: "07:10 WIB", metode: "WFA", status: "Hadir" },
-    { id: 4, nama: "Bagus Siswa Teladan", nisn: "2026003", industri: "PT PJB Karangkates Malang", tanggal: todayStr, jamMasuk: "-", metode: "-", status: "Belum Presensi" },
-    { id: 5, nama: "Citra Dewi", nisn: "2026004", industri: "Dinas Kominfo Kab. Malang", tanggal: todayStr, jamMasuk: "-", metode: "-", status: "Izin" },
+    { id: 1, nama: "Ahmad Rayhan Pratama", nisn: "0068291029", industri: "PT PJB Karangkates Malang", tanggal: todayStr, jamMasuk: "06:48 WIB", metode: "WFO", status: "Hadir", foto: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=300", lat: -8.1321, lng: 112.5711 },
+    { id: 2, nama: "Ahmad Fauzi", nisn: "2026001", industri: "CV Karya Mandiri Kepanjen", tanggal: todayStr, jamMasuk: "06:55 WIB", metode: "WFO", status: "Hadir", foto: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300", lat: -8.1563, lng: 112.5182 },
+    { id: 3, nama: "Joko Anwar", nisn: "2026002", industri: "Golden Tulip Hotel Batu", tanggal: todayStr, jamMasuk: "07:10 WIB", metode: "WFA", status: "Hadir", foto: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300", lat: -7.8821, lng: 112.5311 },
+    { id: 4, nama: "Bagus Siswa Teladan", nisn: "2026003", industri: "PT PJB Karangkates Malang", tanggal: todayStr, jamMasuk: "-", metode: "-", status: "Belum Presensi", foto: null, lat: null, lng: null },
+    { id: 5, nama: "Citra Dewi", nisn: "2026004", industri: "Dinas Kominfo Kab. Malang", tanggal: todayStr, jamMasuk: "-", metode: "-", status: "Izin", foto: null, lat: null, lng: null },
   ]);
+
+  // Helper Toast
+  const triggerToast = (msg, type = 'success') => {
+    setToast({ show: true, message: msg, type });
+    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3500);
+  };
+
+  // REVISI LANGKAH 3B: FUNGSI TOMBOL LIHAT FOTO DENGAN VALIDASI JAM
+  const handleBukaDetailFoto = (siswaItem) => {
+    if (siswaItem.status !== 'Hadir' || !siswaItem.foto) {
+      triggerToast("Siswa Belum Absen", "Tidak ada dokumentasi foto untuk siswa ini.", "warning");
+      return;
+    }
+
+    // Cek batasan waktu (Hanya pukul 11.00-12.00 DAN 18.00-05.00)
+    const accessCheck = validatePhotoViewAccess();
+    if (!accessCheck.allowed) {
+      triggerToast("Akses Ditolak!", accessCheck.message, "warning");
+      return;
+    }
+
+    setSelectedAbsenDetail(siswaItem);
+    setShowFotoModal(true);
+  };
 
   // Logout Handler
   const handleConfirmLogout = async () => {
@@ -68,6 +102,19 @@ export default function DashboardGuru({ onLogout }) {
   return (
     <div className={`${darkMode ? 'dark' : ''}`}>
       <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 transition-colors duration-300 p-4 md:p-8 relative">
+        
+        {/* TOAST NOTIFIKASI */}
+        {toast.show && (
+          <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-md animate-bounce">
+            <div className={`p-4 rounded-2xl shadow-2xl backdrop-blur-md border flex items-center gap-3 text-white ${
+              toast.type === 'success' ? 'bg-blue-600/95 border-blue-400' : 'bg-amber-600/95 border-amber-400'
+            }`}>
+              {toast.type === 'success' ? <CheckCircle2 className="w-6 h-6 flex-shrink-0" /> : <AlertTriangle className="w-6 h-6 flex-shrink-0" />}
+              <h4 className="font-bold text-sm">{toast.message}</h4>
+            </div>
+          </div>
+        )}
+
         <div className="max-w-6xl mx-auto space-y-6">
 
           {/* HEADER DASHBOARD GURU */}
@@ -105,19 +152,16 @@ export default function DashboardGuru({ onLogout }) {
             </div>
           </header>
 
-          {/* GAMBAR 1 REVISI: KARTU BIRU GURU (DUDI 3 KANAN & ANGKA 5 MERAH) */}
+          {/* KARTU BIRU GURU */}
           <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl p-6 text-white shadow-xl shadow-blue-600/20 relative overflow-hidden">
             <div className="absolute -right-10 -bottom-10 w-40 h-40 bg-white/10 rounded-full blur-2xl pointer-events-none" />
             
             <div className="relative z-10 space-y-4">
-              
-              {/* Nama Guru */}
               <div>
                 <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold block mb-0.5">Nama Guru Pembimbing</span>
                 <h2 className="text-2xl font-black tracking-tight">{guruData.nama}</h2>
               </div>
 
-              {/* NIP Guru */}
               <div className="flex items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
                 <span className="font-bold text-blue-200 flex items-center gap-1">
                   <Hash className="w-4 h-4 opacity-75" /> NIP Guru:
@@ -125,7 +169,6 @@ export default function DashboardGuru({ onLogout }) {
                 <span className="font-mono font-extrabold text-white">{guruData.nip}</span>
               </div>
 
-              {/* GAMBAR 1: DAFTAR DUDI DIBUAT GRID 3 KE KANAN */}
               <div className="space-y-2">
                 <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold block">
                   Daftar DUDI / Industri yang Di-ampu:
@@ -143,7 +186,6 @@ export default function DashboardGuru({ onLogout }) {
                 </div>
               </div>
 
-              {/* GAMBAR 1: TOTAL SISWA BIMBINGAN DENGAN ANGKA 5 WARNA MERAH */}
               <div className="flex items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
                 <span className="font-bold text-blue-200 flex items-center gap-1">
                   <Users className="w-4 h-4 opacity-75" /> Total Siswa Bimbingan:
@@ -199,13 +241,10 @@ export default function DashboardGuru({ onLogout }) {
             </div>
           </div>
 
-          {/* GAMBAR 2 REVISI: TABEL DENGAN FILTER TANGGAL & STATUS LENGKAP HARIAN */}
+          {/* TABEL DENGAN FILTER & TOMBOL LIHAT FOTO 3B */}
           <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
             
-            {/* Control Panel Filter: Tanggal & Pencarian */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-4">
-              
-              {/* Header Tabel & Pemilih Tanggal */}
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
                   <Calendar className="w-4 h-4 text-blue-500" />
@@ -219,7 +258,6 @@ export default function DashboardGuru({ onLogout }) {
                 </div>
               </div>
 
-              {/* Input Pencarian */}
               <div className="relative w-full md:w-72">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
@@ -230,10 +268,8 @@ export default function DashboardGuru({ onLogout }) {
                   className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-none focus:border-blue-500"
                 />
               </div>
-
             </div>
 
-            {/* GAMBAR 2: FILTER STATUS LENGKAP HARIAN */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-slate-400 font-semibold mr-1 flex items-center gap-1">
                 <Filter className="w-3.5 h-3.5" /> Filter Status:
@@ -268,7 +304,7 @@ export default function DashboardGuru({ onLogout }) {
               </button>
             </div>
 
-            {/* TABEL PRESENSI HARIAN RINGKAS */}
+            {/* TABEL PRESENSI HARIAN DENGAN KOLOM FOTO 3B */}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
@@ -278,6 +314,7 @@ export default function DashboardGuru({ onLogout }) {
                     <th className="py-3 px-2">Jam Masuk</th>
                     <th className="py-3 px-2">Metode</th>
                     <th className="py-3 px-2">Status</th>
+                    <th className="py-3 px-2 text-center">Foto Absen (3B)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
@@ -306,11 +343,24 @@ export default function DashboardGuru({ onLogout }) {
                             {siswa.status}
                           </span>
                         </td>
+                        <td className="py-3.5 px-2 text-center">
+                          {siswa.status === 'Hadir' && siswa.foto ? (
+                            <button
+                              onClick={() => handleBukaDetailFoto(siswa)}
+                              className="px-3 py-1 bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 hover:bg-blue-100 rounded-lg font-bold text-[10px] flex items-center gap-1 mx-auto transition-all"
+                              title="Akses Jam 11-12 & 18-05"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Lihat Foto
+                            </button>
+                          ) : (
+                            <span className="text-slate-400 text-[10px]">-</span>
+                          )}
+                        </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="5" className="py-6 text-center text-slate-400 text-xs">
+                      <td colSpan="6" className="py-6 text-center text-slate-400 text-xs">
                         Tidak ada data presensi siswa yang sesuai dengan filter.
                       </td>
                     </tr>
@@ -320,6 +370,43 @@ export default function DashboardGuru({ onLogout }) {
             </div>
 
           </div>
+
+          {/* ==================== POP-UP MODAL LIHAT DETAIL FOTO (3B) ==================== */}
+          {showFotoModal && selectedAbsenDetail && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-blue-600" /> Detail Foto & Lokasi Siswa
+                  </h3>
+                  <button onClick={() => setShowFotoModal(false)} className="text-slate-400 hover:text-slate-600">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-900 border border-slate-700">
+                    <img src={selectedAbsenDetail.foto} alt="Foto Absen" className="w-full h-full object-cover" />
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
+                    <p><strong className="text-slate-400">Nama Siswa:</strong> <span className="font-bold text-slate-800 dark:text-slate-200">{selectedAbsenDetail.nama}</span></p>
+                    <p><strong className="text-slate-400">NISN:</strong> <span className="font-mono font-bold">{selectedAbsenDetail.nisn}</span></p>
+                    <p><strong className="text-slate-400">Tempat DUDI:</strong> <span className="font-bold">{selectedAbsenDetail.industri}</span></p>
+                    <p><strong className="text-slate-400">Jam Masuk:</strong> <span className="font-mono">{selectedAbsenDetail.jamMasuk}</span></p>
+                    <p><strong className="text-slate-400">Koordinat GPS:</strong> <span className="font-mono">{selectedAbsenDetail.lat}, {selectedAbsenDetail.lng}</span></p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setShowFotoModal(false)}
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl text-xs shadow-md transition-all"
+                >
+                  Tutup Pratinjau
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* POP-UP MODAL KONFIRMASI SIGN OUT */}
           {showLogoutModal && (

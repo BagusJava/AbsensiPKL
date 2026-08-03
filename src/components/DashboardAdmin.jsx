@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
+// IMPORT LOGIKA 3B UNTUK PEMBATASAN JAM AKSES FOTO OLEH ADMIN
+import { validatePhotoViewAccess } from '../utils/attendanceHelper';
 import { 
   Users, CheckCircle2, AlertTriangle, Clock, Printer, 
   Sun, Moon, LogOut, Calendar, ShieldCheck, MapPin,
@@ -14,6 +16,10 @@ export default function DashboardAdmin({ onLogout }) {
   const [darkMode, setDarkMode] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   
+  // State Modal Detail Foto Siswa (3B)
+  const [showFotoModal, setShowFotoModal] = useState(false);
+  const [selectedAbsenDetail, setSelectedAbsenDetail] = useState(null);
+
   // State Filter & Tanggal
   const todayStr = new Date().toISOString().split('T')[0];
   const [selectedDate, setSelectedDate] = useState(todayStr);
@@ -59,16 +65,35 @@ export default function DashboardAdmin({ onLogout }) {
   ]);
 
   const [rekapPresensi, setRekapPresensi] = useState([
-    { nisn: "2026001", nama: "Ahmad Fauzi", industri: "PT PJB Karangkates Malang", status: "HADIR", masuk: "06:55 WIB", ket: "Hadir WFO" },
-    { nisn: "2026002", nama: "Joko Anwar", industri: "Golden Tulip Hotel Batu", status: "HADIR", masuk: "07:10 WIB", ket: "Hadir WFA" },
-    { nisn: "0068291029", nama: "Ahmad Rayhan Pratama", industri: "CV Karya Mandiri Kepanjen", status: "HADIR", masuk: "06:48 WIB", ket: "Hadir WFO" },
-    { nisn: "2026003", nama: "Bagus Siswa Teladan", industri: "PT PJB Karangkates Malang", status: "BELUM ABSEN", masuk: "-", ket: "-" },
+    { nisn: "2026001", nama: "Ahmad Fauzi", industri: "PT PJB Karangkates Malang", status: "HADIR", masuk: "06:55 WIB", ket: "Hadir WFO", foto: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300", lat: -8.1563, lng: 112.5182 },
+    { nisn: "2026002", nama: "Joko Anwar", industri: "Golden Tulip Hotel Batu", status: "HADIR", masuk: "07:10 WIB", ket: "Hadir WFA", foto: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300", lat: -7.8821, lng: 112.5311 },
+    { nisn: "0068291029", nama: "Ahmad Rayhan Pratama", industri: "CV Karya Mandiri Kepanjen", status: "HADIR", masuk: "06:48 WIB", ket: "Hadir WFO", foto: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=300", lat: -8.1321, lng: 112.5711 },
+    { nisn: "2026003", nama: "Bagus Siswa Teladan", industri: "PT PJB Karangkates Malang", status: "BELUM ABSEN", masuk: "-", ket: "-", foto: null, lat: null, lng: null },
   ]);
 
   // Helper Toast
   const triggerToast = (msg, type = 'success') => {
     setToast({ show: true, message: msg, type });
-    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3000);
+    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3500);
+  };
+
+  // REVISI LANGKAH 3B: FUNGSI TOMBOL LIHAT FOTO DENGAN VALIDASI JAM
+  const handleBukaDetailFoto = (siswaItem) => {
+    if (siswaItem.status !== 'HADIR' || !siswaItem.foto) {
+      triggerToast("Siswa Belum Absen", "Tidak ada dokumentasi foto untuk siswa ini.", "warning");
+      return;
+    }
+
+    // Cek batasan waktu (Hanya pukul 11.00-12.00 DAN 18.00-05.00)
+    const accessCheck = validatePhotoViewAccess();
+    if (!accessCheck.allowed) {
+      triggerToast("Akses Ditolak!", accessCheck.message, "warning");
+      return; // Menghentikan aksi jika dibuka di luar jam yang ditentukan
+    }
+
+    // Jika diizinkan, buka modal detail foto
+    setSelectedAbsenDetail(siswaItem);
+    setShowFotoModal(true);
   };
 
   // CRUD Handlers
@@ -179,7 +204,7 @@ export default function DashboardAdmin({ onLogout }) {
             <div className={`p-4 rounded-2xl shadow-2xl backdrop-blur-md border flex items-center gap-3 text-white ${
               toast.type === 'success' ? 'bg-indigo-600/95 border-indigo-400' : 'bg-amber-600/95 border-amber-400'
             }`}>
-              <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
+              {toast.type === 'success' ? <CheckCircle2 className="w-6 h-6 flex-shrink-0" /> : <AlertTriangle className="w-6 h-6 flex-shrink-0" />}
               <h4 className="font-bold text-sm">{toast.message}</h4>
             </div>
           </div>
@@ -199,7 +224,6 @@ export default function DashboardAdmin({ onLogout }) {
             </div>
 
             <div className="flex items-center gap-2">
-              {/* STATUS REVISI: BADGE ROLE DIPERBARUI MENJADI "ADMIN" */}
               <span className="px-3 py-1 rounded-full text-xs font-black tracking-wide bg-indigo-600 text-white shadow-md shadow-indigo-600/20 uppercase">
                 ADMIN
               </span>
@@ -321,7 +345,6 @@ export default function DashboardAdmin({ onLogout }) {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                  {/* Filter Tanggal */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Tanggal Absensi</label>
                     <input
@@ -331,8 +354,6 @@ export default function DashboardAdmin({ onLogout }) {
                       className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold"
                     />
                   </div>
-
-                  {/* Filter Industri */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Filter Industri DUDI</label>
                     <select
@@ -346,8 +367,6 @@ export default function DashboardAdmin({ onLogout }) {
                       ))}
                     </select>
                   </div>
-
-                  {/* Filter Status */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Filter Status Kehadiran</label>
                     <select
@@ -360,8 +379,6 @@ export default function DashboardAdmin({ onLogout }) {
                       <option value="BELUM ABSEN">Belum Absen</option>
                     </select>
                   </div>
-
-                  {/* Input Pencarian */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Cari Nama / NISN</label>
                     <div className="relative">
@@ -378,10 +395,9 @@ export default function DashboardAdmin({ onLogout }) {
                 </div>
               </div>
 
-              {/* AREA PRINT / REPORT PDF CONTENT */}
+              {/* AREA TABEL REKAP & TOMBOL LIHAT FOTO 3B */}
               <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
                 
-                {/* Header PDF KOP Sekolah */}
                 <div className="border-b-2 border-slate-900 dark:border-slate-100 pb-4 text-center space-y-1">
                   <h2 className="text-lg font-black uppercase tracking-wide">LAPORAN REKAPITULASI PRESENSI PKL SISWA</h2>
                   <p className="text-xs font-bold">SMK NEGERI 1 KEPANJEN - TAHUN AJARAN 2026/2027</p>
@@ -398,7 +414,7 @@ export default function DashboardAdmin({ onLogout }) {
                         <th className="py-3 px-2">TEMPAT INDUSTRI (DUDI)</th>
                         <th className="py-3 px-2">JAM MASUK</th>
                         <th className="py-3 px-2">STATUS</th>
-                        <th className="py-3 px-2">KETERANGAN</th>
+                        <th className="py-3 px-2 text-center">FOTO ABSEN (3B)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
@@ -416,14 +432,25 @@ export default function DashboardAdmin({ onLogout }) {
                               {siswa.status}
                             </span>
                           </td>
-                          <td className="py-3 px-2">{siswa.ket}</td>
+                          <td className="py-3 px-2 text-center">
+                            {siswa.status === 'HADIR' ? (
+                              <button
+                                onClick={() => handleBukaDetailFoto(siswa)}
+                                className="px-3 py-1 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 rounded-lg font-bold text-[10px] flex items-center gap-1 mx-auto transition-all"
+                                title="Akses Jam 11-12 & 18-05"
+                              >
+                                <Eye className="w-3.5 h-3.5" /> Lihat Foto
+                              </button>
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
 
-                {/* Tanda Tangan PDF Laporan */}
                 <div className="hidden print:flex justify-between pt-12 text-xs font-semibold">
                   <div>
                     <p>Mengetahui,</p>
@@ -486,14 +513,12 @@ export default function DashboardAdmin({ onLogout }) {
                           <button
                             onClick={() => handleOpenCrud('siswa', 'edit', siswa)}
                             className="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-400 rounded-lg"
-                            title="Edit Data"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleDeleteCrud('siswa', siswa.id)}
                             className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-400 rounded-lg"
-                            title="Hapus Data"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -688,7 +713,7 @@ export default function DashboardAdmin({ onLogout }) {
             </div>
           )}
 
-          {/* ==================== TAB 6: ROLLING PEMBIMBING (PILIK GURU & INDUSTRI) ==================== */}
+          {/* ==================== TAB 6: ROLLING PEMBIMBING ==================== */}
           {activeTab === 'rolling' && (
             <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-6">
               <div className="border-b border-slate-100 dark:border-slate-700 pb-4">
@@ -700,7 +725,6 @@ export default function DashboardAdmin({ onLogout }) {
                 </p>
               </div>
 
-              {/* FORM SELECT ROLLING GURU & INDUSTRI */}
               <div className="p-5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 space-y-4">
                 <h4 className="font-bold text-xs uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
                   Form Penugasan Baru / Rolling
@@ -713,7 +737,7 @@ export default function DashboardAdmin({ onLogout }) {
                     <select
                       value={selectedRollingGuru}
                       onChange={(e) => setSelectedRollingGuru(e.target.value)}
-                      className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                      className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none"
                       required
                     >
                       <option value="">-- Pilih Guru Pembimbing --</option>
@@ -732,7 +756,7 @@ export default function DashboardAdmin({ onLogout }) {
                     <select
                       value={selectedRollingIndustri}
                       onChange={(e) => setSelectedRollingIndustri(e.target.value)}
-                      className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                      className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none"
                       required
                     >
                       <option value="">-- Pilih Tempat Industri --</option>
@@ -753,7 +777,6 @@ export default function DashboardAdmin({ onLogout }) {
                 </form>
               </div>
 
-              {/* TABEL PENUGASAN AKTIF */}
               <div className="space-y-3">
                 <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500">
                   Daftar Penugasan Industri & Pembimbing Terpasang
@@ -805,6 +828,43 @@ export default function DashboardAdmin({ onLogout }) {
             </div>
           )}
 
+          {/* ==================== POP-UP MODAL LIHAT DETAIL FOTO (3B) ==================== */}
+          {showFotoModal && selectedAbsenDetail && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-indigo-600" /> Detail Foto & Lokasi Siswa
+                  </h3>
+                  <button onClick={() => setShowFotoModal(false)} className="text-slate-400 hover:text-slate-600">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-900 border border-slate-700">
+                    <img src={selectedAbsenDetail.foto} alt="Foto Absen" className="w-full h-full object-cover" />
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
+                    <p><strong className="text-slate-400">Nama Siswa:</strong> <span className="font-bold text-slate-800 dark:text-slate-200">{selectedAbsenDetail.nama}</span></p>
+                    <p><strong className="text-slate-400">NISN:</strong> <span className="font-mono font-bold">{selectedAbsenDetail.nisn}</span></p>
+                    <p><strong className="text-slate-400">Tempat DUDI:</strong> <span className="font-bold">{selectedAbsenDetail.industri}</span></p>
+                    <p><strong className="text-slate-400">Jam Masuk:</strong> <span className="font-mono">{selectedAbsenDetail.masuk}</span></p>
+                    <p><strong className="text-slate-400">Koordinat GPS:</strong> <span className="font-mono">{selectedAbsenDetail.lat}, {selectedAbsenDetail.lng}</span></p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setShowFotoModal(false)}
+                  className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-2xl text-xs shadow-md transition-all"
+                >
+                  Tutup Pratinjau
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* ==================== POP-UP MODAL CRUD DATA MASTER ==================== */}
           {showCrudModal && (
             <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -820,8 +880,6 @@ export default function DashboardAdmin({ onLogout }) {
                 </div>
 
                 <form onSubmit={handleSaveCrud} className="space-y-4">
-                  
-                  {/* FORM SISWA */}
                   {crudType === 'siswa' && (
                     <>
                       <div>
@@ -861,7 +919,6 @@ export default function DashboardAdmin({ onLogout }) {
                     </>
                   )}
 
-                  {/* FORM GURU */}
                   {crudType === 'guru' && (
                     <>
                       <div>
@@ -889,7 +946,6 @@ export default function DashboardAdmin({ onLogout }) {
                     </>
                   )}
 
-                  {/* FORM ADMIN */}
                   {crudType === 'admin' && (
                     <>
                       <div>
@@ -928,7 +984,6 @@ export default function DashboardAdmin({ onLogout }) {
                     </>
                   )}
 
-                  {/* FORM INDUSTRI */}
                   {crudType === 'industri' && (
                     <>
                       <div>
@@ -994,7 +1049,6 @@ export default function DashboardAdmin({ onLogout }) {
                       Simpan Data
                     </button>
                   </div>
-
                 </form>
 
               </div>
