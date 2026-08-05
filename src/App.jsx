@@ -115,7 +115,7 @@ export default function App() {
 
           <form onSubmit={handleLogin} className="space-y-5">
             <div>
-              <label className="block text-gray-500 dark:text-slate-400 text-xs font-semibold uppercase mb-2 ml-1">Username / NISN</label>
+              <label className="block text-gray-500 dark:text-slate-400 text-xs font-semibold uppercase mb-2 ml-1">Username </label>
               <input 
                 type="text"
                 value={username}

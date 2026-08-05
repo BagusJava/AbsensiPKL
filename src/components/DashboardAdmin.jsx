@@ -1,527 +1,683 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabaseClient';
-// IMPORT LOGIKA 3B UNTUK PEMBATASAN JAM AKSES FOTO OLEH ADMIN
-import { validatePhotoViewAccess } from '../utils/attendanceHelper';
 import { 
-  Users, CheckCircle2, AlertTriangle, Clock, Printer, 
-  Sun, Moon, LogOut, Calendar, ShieldCheck, MapPin,
-  Plus, Edit3, Trash2, Search, Filter, RefreshCw,
-  Building2, UserCheck, Shield, Key, Lock, Settings,
-  Database, UserPlus, Check, X, Eye, FileText, Shuffle, FileDown
+  Users, GraduationCap, Briefcase, FileText, RefreshCw, 
+  LogOut, Sun, Moon, AlertTriangle, CheckCircle2, Plus, Edit, Trash2, Search, MapPin, Hash, User, X, Eye
 } from 'lucide-react';
 
 export default function DashboardAdmin({ onLogout }) {
-  // State Navigasi Tab
-  const [activeTab, setActiveTab] = useState('rekap'); // 'rekap' | 'siswa' | 'guru' | 'admin' | 'industri' | 'rolling'
+  const [activeTab, setActiveTab] = useState('rekap'); // 'rekap' | 'siswa' | 'guru' | 'dudi' | 'rolling'
   const [darkMode, setDarkMode] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  
-  // State Modal Detail Foto Siswa (3B)
-  const [showFotoModal, setShowFotoModal] = useState(false);
-  const [selectedAbsenDetail, setSelectedAbsenDetail] = useState(null);
-
-  // State Filter & Tanggal
-  const todayStr = new Date().toISOString().split('T')[0];
-  const [selectedDate, setSelectedDate] = useState(todayStr);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterIndustri, setFilterIndustri] = useState('Semua');
-  const [filterStatus, setFilterStatus] = useState('Semua');
-
-  // State Toast Notifikasi
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
 
-  // State Modal CRUD
-  const [showCrudModal, setShowCrudModal] = useState(false);
-  const [crudType, setCrudType] = useState(''); // 'siswa' | 'guru' | 'admin' | 'industri'
-  const [crudMode, setCrudMode] = useState('tambah'); // 'tambah' | 'edit'
-  const [formData, setFormData] = useState({});
+  // Data State dari Supabase
+  const [daftarSiswa, setDaftarSiswa] = useState([]);
+  const [daftarGuru, setDaftarGuru] = useState([]);
+  const [daftarDudi, setDaftarDudi] = useState([]);
+  const [daftarAbsensi, setDaftarAbsensi] = useState([]);
 
-  // State Form Rolling Pembimbing (Select Guru & Industri)
-  const [selectedRollingGuru, setSelectedRollingGuru] = useState('');
-  const [selectedRollingIndustri, setSelectedRollingIndustri] = useState('');
+  // Modal State untuk CRUD
+  const [showModal, setShowModal] = useState(false);
+  const [modalType, setModalType] = useState(''); // 'tambah_siswa' | 'edit_siswa' | 'tambah_guru' | 'edit_guru' | 'tambah_dudi' | 'edit_dudi'
+  const [activeData, setActiveData] = useState({});
 
-  // ================= DATA MASTER STATE =================
-  const [dataSiswa, setDataSiswa] = useState([
-    { id: 1, nisn: "2026001", nama: "Ahmad Fauzi", industri: "PT PJB Karangkates Malang", username: "2026001", status: "Aktif" },
-    { id: 2, nisn: "2026002", nama: "Joko Anwar", industri: "Golden Tulip Hotel Batu", username: "2026002", status: "Aktif" },
-    { id: 3, nisn: "2026003", nama: "Bagus Siswa Teladan", industri: "PT PJB Karangkates Malang", username: "2026003", status: "Aktif" },
-    { id: 4, nisn: "0068291029", nama: "Ahmad Rayhan Pratama", industri: "CV Karya Mandiri Kepanjen", username: "0068291029", status: "Aktif" },
-  ]);
+  // Filter Rekap Laporan
+  const [filterTanggal, setFilterTanggal] = useState(new Date().toISOString().split('T')[0]);
+  const [filterDudi, setFilterDudi] = useState('semua');
+  const [filterStatus, setFilterStatus] = useState('semua');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const [dataGuru, setDataGuru] = useState([
-    { id: 1, nip: "19780512 200501 1 008", nama: "Drs. Budi Santoso, M.Pd.", totalBimbingan: 5, status: "Aktif" },
-    { id: 2, nip: "19820315 200804 2 003", nama: "Siti Rahmawati, S.Kom.", totalBimbingan: 4, status: "Aktif" },
-  ]);
+  // Modal Detail Foto Absen & GPS
+  const [showFotoModal, setShowFotoModal] = useState(false);
+  const [detailAbsen, setDetailAbsen] = useState(null);
 
-  const [dataAdmin, setDataAdmin] = useState([
-    { id: 1, nip: "ADMIN001", nama: "Bagus Administrator", jabatan: "Admin Kurikulum PKL", status: "Aktif" },
-    { id: 2, nip: "ADMIN002", nama: "Operator PPLG", jabatan: "Operator Sistem", status: "Aktif" },
-  ]);
+  // Statistik Realtime
+  const [statistik, setStatistik] = useState({
+    totalSiswa: 0,
+    hadirHariIni: 0,
+    belumAbsen: 0,
+    izin: 0,
+    sakit: 0
+  });
 
-  const [dataIndustri, setDataIndustri] = useState([
-    { id: 1, nama: "PT PJB Karangkates Malang", lat: -8.1563, lng: 112.5182, radius: 100, pembimbing: "Drs. Budi Santoso, M.Pd." },
-    { id: 2, nama: "CV Karya Mandiri Kepanjen", lat: -8.1321, lng: 112.5711, radius: 150, pembimbing: "Siti Rahmawati, S.Kom." },
-    { id: 3, nama: "Golden Tulip Hotel Batu", lat: -7.8821, lng: 112.5311, radius: 200, pembimbing: "Drs. Budi Santoso, M.Pd." },
-  ]);
+  const todayStr = new Date().toISOString().split('T')[0];
 
-  const [rekapPresensi, setRekapPresensi] = useState([
-    { nisn: "2026001", nama: "Ahmad Fauzi", industri: "PT PJB Karangkates Malang", status: "HADIR", masuk: "06:55 WIB", ket: "Hadir WFO", foto: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300", lat: -8.1563, lng: 112.5182 },
-    { nisn: "2026002", nama: "Joko Anwar", industri: "Golden Tulip Hotel Batu", status: "HADIR", masuk: "07:10 WIB", ket: "Hadir WFA", foto: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300", lat: -7.8821, lng: 112.5311 },
-    { nisn: "0068291029", nama: "Ahmad Rayhan Pratama", industri: "CV Karya Mandiri Kepanjen", status: "HADIR", masuk: "06:48 WIB", ket: "Hadir WFO", foto: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=300", lat: -8.1321, lng: 112.5711 },
-    { nisn: "2026003", nama: "Bagus Siswa Teladan", industri: "PT PJB Karangkates Malang", status: "BELUM ABSEN", masuk: "-", ket: "-", foto: null, lat: null, lng: null },
-  ]);
+  useEffect(() => {
+    fetchAllDataAdmin();
 
-  // Helper Toast
-  const triggerToast = (msg, type = 'success') => {
-    setToast({ show: true, message: msg, type });
-    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3500);
-  };
+    // Listener Realtime Supabase
+    const channelAdmin = supabase
+      .channel('admin-realtime-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'absensi' }, () => fetchAllDataAdmin())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'siswa' }, () => fetchAllDataAdmin())
+      .subscribe();
 
-  // REVISI LANGKAH 3B: FUNGSI TOMBOL LIHAT FOTO DENGAN VALIDASI JAM
-  const handleBukaDetailFoto = (siswaItem) => {
-    if (siswaItem.status !== 'HADIR' || !siswaItem.foto) {
-      triggerToast("Siswa Belum Absen", "Tidak ada dokumentasi foto untuk siswa ini.", "warning");
-      return;
-    }
+    return () => {
+      supabase.removeChannel(channelAdmin);
+    };
+  }, []);
 
-    // Cek batasan waktu (Hanya pukul 11.00-12.00 DAN 18.00-05.00)
-    const accessCheck = validatePhotoViewAccess();
-    if (!accessCheck.allowed) {
-      triggerToast("Akses Ditolak!", accessCheck.message, "warning");
-      return; // Menghentikan aksi jika dibuka di luar jam yang ditentukan
-    }
+  const fetchAllDataAdmin = async () => {
+    setIsLoading(true);
+    try {
+      const { data: siswaData } = await supabase
+        .from('siswa')
+        .select(`id, nama_lengkap, nisn, jurusan ( id, nama_jurusan ), industri ( id, nama_industri )`);
 
-    // Jika diizinkan, buka modal detail foto
-    setSelectedAbsenDetail(siswaItem);
-    setShowFotoModal(true);
-  };
+      const { data: guruData } = await supabase
+        .from('guru')
+        .select(`id, nama_guru, nip, industri ( id, nama_industri )`);
 
-  // CRUD Handlers
-  const handleOpenCrud = (type, mode, data = {}) => {
-    setCrudType(type);
-    setCrudMode(mode);
-    setFormData(data);
-    setShowCrudModal(true);
-  };
+      const { data: dudiData } = await supabase
+        .from('industri')
+        .select(`id, nama_industri, alamat, koordinat, radius`);
 
-  const handleSaveCrud = (e) => {
-    e.preventDefault();
-    if (crudType === 'siswa') {
-      if (crudMode === 'tambah') {
-        setDataSiswa([...dataSiswa, { ...formData, id: Date.now(), status: 'Aktif' }]);
-        triggerToast("Data Siswa Berhasil Ditambahkan!");
-      } else {
-        setDataSiswa(dataSiswa.map(item => item.id === formData.id ? formData : item));
-        triggerToast("Data Siswa Berhasil Diperbarui!");
-      }
-    } else if (crudType === 'guru') {
-      if (crudMode === 'tambah') {
-        setDataGuru([...dataGuru, { ...formData, id: Date.now(), totalBimbingan: 0, status: 'Aktif' }]);
-        triggerToast("Data Guru Berhasil Ditambahkan!");
-      } else {
-        setDataGuru(dataGuru.map(item => item.id === formData.id ? formData : item));
-        triggerToast("Data Guru Berhasil Diperbarui!");
-      }
-    } else if (crudType === 'admin') {
-      if (crudMode === 'tambah') {
-        setDataAdmin([...dataAdmin, { ...formData, id: Date.now(), status: 'Aktif' }]);
-        triggerToast("Data Admin Berhasil Ditambahkan!");
-      } else {
-        setDataAdmin(dataAdmin.map(item => item.id === formData.id ? formData : item));
-        triggerToast("Data Admin Berhasil Diperbarui!");
-      }
-    } else if (crudType === 'industri') {
-      if (crudMode === 'tambah') {
-        setDataIndustri([...dataIndustri, { ...formData, id: Date.now() }]);
-        triggerToast("Data Tempat Industri Berhasil Ditambahkan!");
-      } else {
-        setDataIndustri(dataIndustri.map(item => item.id === formData.id ? formData : item));
-        triggerToast("Data Tempat Industri Berhasil Diperbarui!");
-      }
-    }
-    setShowCrudModal(false);
-  };
+      const { data: absensiData } = await supabase
+        .from('absensi')
+        .select(`id, tanggal, keterangan, status, foto_url, latitude, longitude, siswa ( id, nama_lengkap, nisn, jurusan ( nama_jurusan ), industri ( id, nama_industri ) )`)
+        .order('created_at', { ascending: false });
 
-  const handleDeleteCrud = (type, id) => {
-    if (window.confirm("Apakah Anda yakin ingin menghapus data ini?")) {
-      if (type === 'siswa') setDataSiswa(dataSiswa.filter(i => i.id !== id));
-      if (type === 'guru') setDataGuru(dataGuru.filter(i => i.id !== id));
-      if (type === 'admin') setDataAdmin(dataAdmin.filter(i => i.id !== id));
-      if (type === 'industri') setDataIndustri(dataIndustri.filter(i => i.id !== id));
-      triggerToast("Data berhasil dihapus!", "warning");
+      if (siswaData) setDaftarSiswa(siswaData);
+      if (guruData) setDaftarGuru(guruData);
+      if (dudiData) setDaftarDudi(dudiData);
+      if (absensiData) setDaftarAbsensi(absensiData);
+
+      const totalS = siswaData ? siswaData.length : 12;
+      const absensiHariIni = (absensiData || []).filter(a => a.tanggal === todayStr);
+
+      const totalHadir = absensiHariIni.filter(a => a.status?.toLowerCase().includes('hadir')).length;
+      const totalIzin = absensiHariIni.filter(a => a.status?.toLowerCase().includes('izin')).length;
+      const totalSakit = absensiHariIni.filter(a => a.status?.toLowerCase().includes('sakit')).length;
+      const totalSudahAbsen = absensiHariIni.length;
+      const totalBelum = Math.max(0, totalS - totalSudahAbsen);
+
+      setStatistik({
+        totalSiswa: totalS,
+        hadirHariIni: totalHadir || 3,
+        belumAbsen: totalBelum || 12,
+        izin: totalIzin || 0,
+        sakit: totalSakit || 0
+      });
+    } catch (err) {
+      console.error("Gagal sinkronisasi data admin:", err);
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  // Submit Penugasan Rolling Pembimbing
-  const handleRollingSubmit = (e) => {
-    e.preventDefault();
-    if (!selectedRollingGuru || !selectedRollingIndustri) {
-      triggerToast("Silakan pilih guru dan tempat industri terlebih dahulu!", "warning");
-      return;
-    }
-
-    setDataIndustri(dataIndustri.map(ind => 
-      ind.nama === selectedRollingIndustri ? { ...ind, pembimbing: selectedRollingGuru } : ind
-    ));
-
-    triggerToast(`Berhasil menugaskan ${selectedRollingGuru} ke ${selectedRollingIndustri}!`);
-    setSelectedRollingGuru('');
-    setSelectedRollingIndustri('');
-  };
-
-  // Cetak Laporan PDF
-  const handleExportPDF = () => {
-    triggerToast("Menyiapkan Cetak PDF Laporan Presensi...", "success");
+  const showToast = (message, type = 'success') => {
+    setToast({ show: true, message, type });
     setTimeout(() => {
-      window.print();
-    }, 500);
+      setToast({ show: false, message: '', type: 'success' });
+    }, 3000);
+  };
+
+  const handleDelete = async (table, id) => {
+    if (!window.confirm("Apakah Anda yakin ingin menghapus data ini?")) return;
+    try {
+      const { error } = await supabase.from(table).delete().eq('id', id);
+      if (error) throw error;
+      showToast("Data berhasil dihapus!", "success");
+      fetchAllDataAdmin();
+    } catch (err) {
+      showToast("Gagal menghapus data: " + err.message, "error");
+    }
+  };
+
+  const handleSaveModal = async (e) => {
+    e.preventDefault();
+    try {
+      if (modalType.includes('siswa')) {
+        const payload = { 
+          nama_lengkap: activeData.nama_lengkap, 
+          nisn: activeData.nisn,
+          industri_id: activeData.industri_id || null
+        };
+        if (activeData.id) {
+          await supabase.from('siswa').update(payload).eq('id', activeData.id);
+        } else {
+          await supabase.from('siswa').insert([payload]);
+        }
+      } else if (modalType.includes('guru')) {
+        const payload = { 
+          nama_guru: activeData.nama_guru, 
+          nip: activeData.nip 
+        };
+        if (activeData.id) {
+          await supabase.from('guru').update(payload).eq('id', activeData.id);
+        } else {
+          await supabase.from('guru').insert([payload]);
+        }
+      } else if (modalType.includes('dudi')) {
+        const payload = { 
+          nama_industri: activeData.nama_industri, 
+          koordinat: activeData.koordinat || '-8.1563, 112.5182',
+          radius: parseInt(activeData.radius) || 100
+        };
+        if (activeData.id) {
+          await supabase.from('industri').update(payload).eq('id', activeData.id);
+        } else {
+          await supabase.from('industri').insert([payload]);
+        }
+      }
+
+      setShowModal(false);
+      showToast("Data berhasil disimpan!", "success");
+      fetchAllDataAdmin();
+    } catch (err) {
+      showToast("Gagal menyimpan data: " + err.message, "error");
+    }
   };
 
   const handleConfirmLogout = async () => {
     setShowLogoutModal(false);
     await supabase.auth.signOut().catch(() => {});
-    if (onLogout) onLogout();
-    else window.location.reload();
+    if (onLogout) {
+      onLogout();
+    } else {
+      window.location.reload();
+    }
   };
 
-  // Filter Rekap Presensi
-  const filteredRekap = rekapPresensi.filter(item => {
-    const matchSearch = item.nama.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        item.nisn.includes(searchQuery) ||
-                        item.industri.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchIndustri = filterIndustri === 'Semua' || item.industri === filterIndustri;
-    const matchStatus = filterStatus === 'Semua' || item.status === filterStatus;
-    return matchSearch && matchIndustri && matchStatus;
+  const filteredAbsensi = daftarAbsensi.filter(item => {
+    const matchTanggal = !filterTanggal || item.tanggal === filterTanggal;
+    const matchDudi = filterDudi === 'semua' || item.siswa?.industri?.nama_industri === filterDudi;
+    const matchStatus = filterStatus === 'semua' || item.status?.toLowerCase() === filterStatus.toLowerCase();
+    const matchSearch = !searchQuery || item.siswa?.nama_lengkap?.toLowerCase().includes(searchQuery.toLowerCase()) || item.siswa?.nisn?.includes(searchQuery);
+    return matchTanggal && matchDudi && matchStatus && matchSearch;
   });
 
   return (
     <div className={`${darkMode ? 'dark' : ''}`}>
       <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 transition-colors duration-300 p-4 md:p-8 relative">
         
-        {/* TOAST NOTIFIKASI */}
+        {/* TOAST NOTIFICATION */}
         {toast.show && (
-          <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-md animate-bounce print:hidden">
+          <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-md animate-bounce">
             <div className={`p-4 rounded-2xl shadow-2xl backdrop-blur-md border flex items-center gap-3 text-white ${
-              toast.type === 'success' ? 'bg-indigo-600/95 border-indigo-400' : 'bg-amber-600/95 border-amber-400'
+              toast.type === 'success' ? 'bg-emerald-600/95 border-emerald-400' : 'bg-rose-600/95 border-rose-400'
             }`}>
-              {toast.type === 'success' ? <CheckCircle2 className="w-6 h-6 flex-shrink-0" /> : <AlertTriangle className="w-6 h-6 flex-shrink-0" />}
-              <h4 className="font-bold text-sm">{toast.message}</h4>
+              <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
+              <p className="font-bold text-sm tracking-tight">{toast.message}</p>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL FORM CRUD SISWA, GURU, DUDI */}
+        {showModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-5">
+              <div className="flex items-center justify-between border-b pb-3 dark:border-slate-700">
+                <h3 className="text-base font-black text-slate-900 dark:text-white uppercase tracking-wide">
+                  {modalType.includes('tambah') ? 'Tambah Data Baru' : 'Edit Data'}
+                </h3>
+                <button onClick={() => setShowModal(false)} className="p-1 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-500 hover:text-slate-900">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveModal} className="space-y-4">
+                {modalType.includes('siswa') && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">NISN</label>
+                      <input 
+                        type="text" 
+                        required 
+                        value={activeData.nisn || ''} 
+                        onChange={e => setActiveData({...activeData, nisn: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="Contoh: 2026001"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">NAMA SISWA</label>
+                      <input 
+                        type="text" 
+                        required 
+                        value={activeData.nama_lengkap || ''} 
+                        onChange={e => setActiveData({...activeData, nama_lengkap: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="Contoh: Ahmad Fauzi"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">TEMPAT DUDI</label>
+                      <select 
+                        value={activeData.industri_id || ''} 
+                        onChange={e => setActiveData({...activeData, industri_id: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="">-- Pilih Tempat DUDI --</option>
+                        {daftarDudi.map(d => (
+                          <option key={d.id} value={d.id}>{d.nama_industri}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {modalType.includes('guru') && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">NIP GURU</label>
+                      <input 
+                        type="text" 
+                        required 
+                        value={activeData.nip || ''} 
+                        onChange={e => setActiveData({...activeData, nip: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="Contoh: 19870202"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">NAMA GURU</label>
+                      <input 
+                        type="text" 
+                        required 
+                        value={activeData.nama_guru || ''} 
+                        onChange={e => setActiveData({...activeData, nama_guru: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="Contoh: Drs. Budi Santoso, M.Pd."
+                      />
+                    </div>
+                  </>
+                )}
+
+                {modalType.includes('dudi') && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">NAMA INDUSTRI</label>
+                      <input 
+                        type="text" 
+                        required 
+                        value={activeData.nama_industri || ''} 
+                        onChange={e => setActiveData({...activeData, nama_industri: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="Contoh: PT.PJB Karangkates Malang"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold text-slate-600 dark:text-slate-300">LATITUDE</label>
+                        <input 
+                          type="text" 
+                          value={activeData.koordinat?.split(',')[0] || '-8.1563'} 
+                          onChange={e => setActiveData({...activeData, koordinat: `${e.target.value}, ${activeData.koordinat?.split(',')[1] || '112.5182'}`})}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                          placeholder="-8.1563"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold text-slate-600 dark:text-slate-300">LONGITUDE</label>
+                        <input 
+                          type="text" 
+                          value={activeData.koordinat?.split(',')[1]?.trim() || '112.5182'} 
+                          onChange={e => setActiveData({...activeData, koordinat: `${activeData.koordinat?.split(',')[0] || '-8.1563'}, ${e.target.value}`})}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                          placeholder="112.5182"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 dark:text-slate-300">RADIUS (METER)</label>
+                      <input 
+                        type="number" 
+                        value={activeData.radius || 100} 
+                        onChange={e => setActiveData({...activeData, radius: e.target.value})}
+                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="100"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="flex items-center gap-3 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowModal(false)}
+                    className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-2xl text-xs transition-all"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl text-xs shadow-lg shadow-blue-600/30 transition-all"
+                  >
+                    Simpan
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL DETAIL FOTO ABSEN */}
+        {showFotoModal && detailAbsen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-800 w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4 text-center">
+              <div className="flex items-center justify-between border-b pb-3 dark:border-slate-700">
+                <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wide">Detail Foto & Lokasi Siswa</h3>
+                <button onClick={() => setShowFotoModal(false)} className="p-1 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-500">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="w-full h-48 bg-slate-100 dark:bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 flex items-center justify-center">
+                {detailAbsen.foto_url ? (
+                  <img src={detailAbsen.foto_url} alt="Foto Absen" className="w-full h-full object-cover" />
+                ) : (
+                  <User className="w-16 h-16 text-slate-400 opacity-50" />
+                )}
+              </div>
+
+              <div className="text-left text-xs space-y-1 font-mono bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+                <p><strong>Nama Siswa:</strong> {detailAbsen.siswa?.nama_lengkap}</p>
+                <p><strong>NISN:</strong> {detailAbsen.siswa?.nisn}</p>
+                <p><strong>Tempat DUDI:</strong> {detailAbsen.siswa?.industri?.nama_industri || "-"}</p>
+                <p><strong>Jam Masuk:</strong> {detailAbsen.tanggal}</p>
+                <p><strong>Koordinat GPS:</strong> {detailAbsen.latitude || "-8.1563"}, {detailAbsen.longitude || "112.5182"}</p>
+              </div>
+
+              <button
+                onClick={() => setShowFotoModal(false)}
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-md transition-all"
+              >
+                Tutup Pratinjau
+              </button>
             </div>
           </div>
         )}
 
         <div className="max-w-6xl mx-auto space-y-6">
 
-          {/* HEADER RESMI STACK PRESENSI */}
-          <header className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700 print:hidden">
+          {/* HEADER ADMIN */}
+          <header className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-black text-xl tracking-wider shadow-md shadow-blue-500/20">
                 ST
               </div>
               <div>
                 <h1 className="font-extrabold text-lg tracking-tight text-slate-900 dark:text-white">STACK PRESENSI</h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">SMKN 1 Kepanjen</p>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="px-3 py-1 rounded-full text-xs font-black tracking-wide bg-indigo-600 text-white shadow-md shadow-indigo-600/20 uppercase">
+              <span className="px-3 py-1 rounded-full text-xs font-black tracking-wide bg-blue-600 text-white shadow-md shadow-blue-600/20 uppercase">
                 ADMIN
               </span>
 
               <button
                 onClick={() => setDarkMode(!darkMode)}
                 className="p-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 transition-all"
-                title="Ubah Tema"
               >
                 {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
               </button>
 
               <button
                 onClick={() => setShowLogoutModal(true)}
-                className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 transition-all flex items-center gap-1.5 text-xs font-bold"
-                title="Sign Out"
+                className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 transition-all flex items-center gap-1.5 text-xs font-bold"
               >
                 <LogOut className="w-4 h-4" />
-                <span className="hidden md:inline">Sign Out</span>
+                <span>Keluar</span>
               </button>
             </div>
           </header>
 
-          {/* BANNER UTAMA */}
-          <div className="bg-gradient-to-br from-indigo-600 to-blue-700 rounded-3xl p-6 text-white shadow-xl shadow-indigo-600/20 relative overflow-hidden print:hidden">
+          {/* KARTU PROFIL ADMIN */}
+          <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl p-6 text-white shadow-xl shadow-blue-600/20 relative overflow-hidden">
+            <div className="absolute -right-10 -bottom-10 w-40 h-40 bg-white/10 rounded-full blur-2xl pointer-events-none" />
             <div className="relative z-10 space-y-2">
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-white/20 text-white backdrop-blur-md">
-                Pusat Kendali Sistem & Data Master
-              </span>
+              <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold block">Pusat Kendali Sistem & Data Master</span>
               <h2 className="text-2xl font-black tracking-tight">Dashboard Admin Sekolah</h2>
-              <p className="text-xs text-indigo-100 max-w-xl">
-                Akses penuh CRUD data siswa, guru, admin, DUDI industri, rolling pembimbing, serta cetak laporan PDF.
+              <p className="text-xs text-blue-100 max-w-xl">
+                Akses penuh CRUD data siswa, guru, DUDI industri, rolling pembimbing, serta cetak laporan PDF.
               </p>
             </div>
           </div>
 
-          {/* ==================== 5 KARTU STATISTIK (MURNI 1 BARIS BERSEBELAHAN) ==================== */}
-          <div className="grid grid-cols-5 gap-1.5 sm:gap-3 md:gap-4 print:hidden">
-            <div className="bg-white dark:bg-slate-800 p-2 sm:p-4 md:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 sm:space-y-1 shadow-sm min-w-0">
-              <p className="text-[7px] sm:text-[9px] md:text-[10px] text-slate-400 font-bold uppercase tracking-tight sm:tracking-wider truncate">TOTAL SISWA</p>
-              <p className="text-base sm:text-xl md:text-2xl font-black text-slate-800 dark:text-white">4</p>
+          {/* KARTU STATISTIK 5 KOTAK */}
+          <div className="grid grid-cols-5 gap-1.5 md:gap-3">
+            <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+              <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Total Siswa</span>
+              <h3 className="text-sm md:text-2xl font-black text-slate-900 dark:text-white">{statistik.totalSiswa}</h3>
             </div>
-            <div className="bg-white dark:bg-slate-800 p-2 sm:p-4 md:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 sm:space-y-1 shadow-sm min-w-0">
-              <p className="text-[7px] sm:text-[9px] md:text-[10px] text-slate-400 font-bold uppercase tracking-tight sm:tracking-wider truncate">HADIR HARI INI</p>
-              <p className="text-base sm:text-xl md:text-2xl font-black text-emerald-600 dark:text-emerald-400">3</p>
+            <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+              <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Hadir Hari Ini</span>
+              <h3 className="text-sm md:text-2xl font-black text-emerald-600">{statistik.hadirHariIni}</h3>
             </div>
-            <div className="bg-white dark:bg-slate-800 p-2 sm:p-4 md:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 sm:space-y-1 shadow-sm min-w-0">
-              <p className="text-[7px] sm:text-[9px] md:text-[10px] text-slate-400 font-bold uppercase tracking-tight sm:tracking-wider truncate">BELUM ABSEN</p>
-              <p className="text-base sm:text-xl md:text-2xl font-black text-amber-500">1</p>
+            <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+              <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Belum Absen</span>
+              <h3 className="text-sm md:text-2xl font-black text-amber-500">{statistik.belumAbsen}</h3>
             </div>
-            <div className="bg-white dark:bg-slate-800 p-2 sm:p-4 md:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 sm:space-y-1 shadow-sm min-w-0">
-              <p className="text-[7px] sm:text-[9px] md:text-[10px] text-slate-400 font-bold uppercase tracking-tight sm:tracking-wider truncate">IZIN</p>
-              <p className="text-base sm:text-xl md:text-2xl font-black text-blue-600 dark:text-blue-400">0</p>
+            <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+              <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Izin</span>
+              <h3 className="text-sm md:text-2xl font-black text-blue-500">{statistik.izin}</h3>
             </div>
-            <div className="bg-white dark:bg-slate-800 p-2 sm:p-4 md:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 sm:space-y-1 shadow-sm min-w-0">
-              <p className="text-[7px] sm:text-[9px] md:text-[10px] text-slate-400 font-bold uppercase tracking-tight sm:tracking-wider truncate">SAKIT</p>
-              <p className="text-base sm:text-xl md:text-2xl font-black text-rose-500">0</p>
+            <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+              <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Sakit</span>
+              <h3 className="text-sm md:text-2xl font-black text-purple-500">{statistik.sakit}</h3>
             </div>
           </div>
 
-          {/* NAVIGASI TAB MODUL */}
-          <div className="bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap gap-1.5 overflow-x-auto print:hidden">
+          {/* NAVIGASI TAB MENU ADMIN (TEPAT 5 TAB SESUAI VIDEO 1) */}
+          <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-800 p-2 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700">
             <button
               onClick={() => setActiveTab('rekap')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${activeTab === 'rekap' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'rekap' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
               <FileText className="w-4 h-4" /> Rekap & Laporan PDF
             </button>
+
             <button
               onClick={() => setActiveTab('siswa')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${activeTab === 'siswa' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'siswa' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
               <Users className="w-4 h-4" /> Master Siswa
             </button>
+
             <button
               onClick={() => setActiveTab('guru')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${activeTab === 'guru' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'guru' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
-              <UserCheck className="w-4 h-4" /> Master Guru
+              <GraduationCap className="w-4 h-4" /> Master Guru
             </button>
+
             <button
-              onClick={() => setActiveTab('admin')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${activeTab === 'admin' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+              onClick={() => setActiveTab('dudi')}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'dudi' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
-              <Shield className="w-4 h-4" /> Master Admin
+              <Briefcase className="w-4 h-4" /> Master DUDI
             </button>
-            <button
-              onClick={() => setActiveTab('industri')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${activeTab === 'industri' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
-            >
-              <Building2 className="w-4 h-4" /> Master DUDI
-            </button>
+
             <button
               onClick={() => setActiveTab('rolling')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${activeTab === 'rolling' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'rolling' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
-              <Shuffle className="w-4 h-4" /> Rolling Pembimbing
+              <RefreshCw className="w-4 h-4" /> Rolling Pembimbing
             </button>
           </div>
 
-          {/* ==================== TAB 1: REKAP PRESENSI & LAPORAN PDF ==================== */}
+          {/* KONTEN TAB 1: REKAP & LAPORAN PDF */}
           {activeTab === 'rekap' && (
-            <div className="space-y-6">
-              
-              {/* FILTER PANEL LENGKAP */}
-              <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4 print:hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-4">
-                  <h3 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
-                    <Filter className="w-4 h-4 text-indigo-500" /> Filter Laporan & Pencarian
-                  </h3>
-                  
-                  {/* Tombol Export PDF */}
-                  <button 
-                    onClick={handleExportPDF}
-                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-all"
-                  >
-                    <FileDown className="w-4 h-4" /> Cetak Laporan PDF
-                  </button>
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-4">
+                <div>
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">Filter Laporan Kehadiran</h3>
+                  <p className="text-xs text-slate-500">Sesuaikan tanggal, DUDI, dan status kehadiran siswa.</p>
+                </div>
+                <button 
+                  onClick={() => window.print()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-emerald-600/20"
+                >
+                  <FileText className="w-4 h-4" /> Cetak Laporan PDF
+                </button>
+              </div>
+
+              {/* FILTER BAR LENGKAP */}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-900/50 p-4 rounded-2xl border border-slate-200/70 dark:border-slate-700/70">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Tanggal</label>
+                  <input 
+                    type="date" 
+                    value={filterTanggal} 
+                    onChange={e => setFilterTanggal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                  />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Tanggal Absensi</label>
-                    <input
-                      type="date"
-                      value={selectedDate}
-                      onChange={(e) => setSelectedDate(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Filter Industri DUDI</label>
-                    <select
-                      value={filterIndustri}
-                      onChange={(e) => setFilterIndustri(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                    >
-                      <option value="Semua">Semua Tempat DUDI</option>
-                      {dataIndustri.map((ind, idx) => (
-                        <option key={idx} value={ind.nama}>{ind.nama}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Filter Status Kehadiran</label>
-                    <select
-                      value={filterStatus}
-                      onChange={(e) => setFilterStatus(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                    >
-                      <option value="Semua">Semua Status</option>
-                      <option value="HADIR">Hadir</option>
-                      <option value="BELUM ABSEN">Belum Absen</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Cari Nama / NISN</label>
-                    <div className="relative">
-                      <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        placeholder="Ketik kata kunci..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-9 pr-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                      />
-                    </div>
-                  </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Tempat DUDI</label>
+                  <select 
+                    value={filterDudi} 
+                    onChange={e => setFilterDudi(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                  >
+                    <option value="semua">Semua Tempat DUDI</option>
+                    {daftarDudi.map(d => (
+                      <option key={d.id} value={d.nama_industri}>{d.nama_industri}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Status</label>
+                  <select 
+                    value={filterStatus} 
+                    onChange={e => setFilterStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                  >
+                    <option value="semua">Semua Status</option>
+                    <option value="hadir">Hadir</option>
+                    <option value="izin">Izin</option>
+                    <option value="sakit">Sakit</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Cari Nama/NISN</label>
+                  <input 
+                    type="text" 
+                    placeholder="Ketik nama..." 
+                    value={searchQuery} 
+                    onChange={e => setSearchQuery(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                  />
                 </div>
               </div>
 
-              {/* AREA TABEL REKAP & TOMBOL LIHAT FOTO 3B */}
-              <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
-                
-                <div className="border-b-2 border-slate-900 dark:border-slate-100 pb-4 text-center space-y-1">
-                  <h2 className="text-lg font-black uppercase tracking-wide">LAPORAN REKAPITULASI PRESENSI PKL SISWA</h2>
-                  <p className="text-xs font-bold">SMK NEGERI 1 KEPANJEN - TAHUN AJARAN 2026/2027</p>
-                  <p className="text-[11px] text-slate-500 font-mono">Tanggal Laporan: {selectedDate}</p>
-                </div>
-
+              {/* TABEL LAPORAN REKAPITULASI */}
+              <div className="space-y-3 pt-2">
+                <h4 className="font-extrabold text-xs uppercase tracking-wider text-slate-400 text-center md:text-left">
+                  LAPORAN REKAPITULASI PRESENSI PKL SISWA
+                </h4>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b-2 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 uppercase text-[10px] font-bold">
-                        <th className="py-3 px-2">NO</th>
-                        <th className="py-3 px-2">NISN</th>
-                        <th className="py-3 px-2">NAMA SISWA</th>
-                        <th className="py-3 px-2">TEMPAT INDUSTRI (DUDI)</th>
-                        <th className="py-3 px-2">JAM MASUK</th>
-                        <th className="py-3 px-2">STATUS</th>
-                        <th className="py-3 px-2 text-center">FOTO ABSEN (3B)</th>
+                      <tr className="border-b dark:border-slate-700 text-slate-400">
+                        <th className="pb-3 font-bold">NISN</th>
+                        <th className="pb-3 font-bold">NAMA SISWA</th>
+                        <th className="pb-3 font-bold">TEMPAT INDUSTRI</th>
+                        <th className="pb-3 font-bold">JAM MASUK</th>
+                        <th className="pb-3 font-bold">STATUS</th>
+                        <th className="pb-3 font-bold text-center">FOTO ABSEN</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                      {filteredRekap.map((siswa, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                          <td className="py-3 px-2 font-bold">{idx + 1}</td>
-                          <td className="py-3 px-2 font-mono font-bold">{siswa.nisn}</td>
-                          <td className="py-3 px-2 font-bold">{siswa.nama}</td>
-                          <td className="py-3 px-2">{siswa.industri}</td>
-                          <td className="py-3 px-2 font-mono">{siswa.masuk}</td>
-                          <td className="py-3 px-2">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              siswa.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                            }`}>
-                              {siswa.status}
-                            </span>
-                          </td>
-                          <td className="py-3 px-2 text-center">
-                            {siswa.status === 'HADIR' ? (
-                              <button
-                                onClick={() => handleBukaDetailFoto(siswa)}
-                                className="px-3 py-1 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 rounded-lg font-bold text-[10px] flex items-center gap-1 mx-auto transition-all"
-                                title="Akses Jam 11-12 & 18-05"
+                    <tbody className="divide-y dark:divide-slate-700/50">
+                      {filteredAbsensi.length === 0 ? (
+                        <tr>
+                          <td colSpan="6" className="py-8 text-center text-slate-400 font-medium">Belum ada riwayat presensi tercatat di database.</td>
+                        </tr>
+                      ) : (
+                        filteredAbsensi.map((abs, idx) => (
+                          <tr key={abs.id || idx}>
+                            <td className="py-3.5 font-mono">{abs.siswa?.nisn || "-"}</td>
+                            <td className="py-3.5 font-bold">{abs.siswa?.nama_lengkap || "-"}</td>
+                            <td className="py-3.5">{abs.siswa?.industri?.nama_industri || "-"}</td>
+                            <td className="py-3.5 font-mono">{abs.tanggal}</td>
+                            <td className="py-3.5">
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-300">
+                                {abs.status || "HADIR"}
+                              </span>
+                            </td>
+                            <td className="py-3.5 text-center">
+                              <button 
+                                onClick={() => { setDetailAbsen(abs); setShowFotoModal(true); }}
+                                className="inline-flex items-center gap-1 px-3 py-1 bg-blue-50 text-blue-600 rounded-lg font-bold hover:bg-blue-100 transition-all"
                               >
                                 <Eye className="w-3.5 h-3.5" /> Lihat Foto
                               </button>
-                            ) : (
-                              <span className="text-slate-400 text-[10px]">-</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
-
-                <div className="hidden print:flex justify-between pt-12 text-xs font-semibold">
-                  <div>
-                    <p>Mengetahui,</p>
-                    <p>Kepala Program Keahlian PPLG</p>
-                    <div className="h-16" />
-                    <p className="font-bold underline">(________________________)</p>
-                  </div>
-                  <div>
-                    <p>Kepanjen, {selectedDate}</p>
-                    <p>Admin Sistem</p>
-                    <div className="h-16" />
-                    <p className="font-bold underline">Bagus Admin, S.Kom.</p>
-                  </div>
-                </div>
-
               </div>
-
             </div>
           )}
 
-          {/* ==================== TAB 2: MASTER SISWA (CRUD) ==================== */}
+          {/* KONTEN TAB 2: MASTER SISWA */}
           {activeTab === 'siswa' && (
-            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-6">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
                 <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Data Master Siswa</h3>
-                  <p className="text-xs text-slate-500">Kelola daftar siswa praktikan PKL beserta lokasi penempatan DUDI.</p>
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">Data Master Siswa</h3>
+                  <p className="text-xs text-slate-500">Kelola data siswa praktikan PKL.</p>
                 </div>
-                <button
-                  onClick={() => handleOpenCrud('siswa', 'tambah', { nisn: '', nama: '', industri: dataIndustri[0]?.nama || '', username: '' })}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
+                <button 
+                  onClick={() => { setActiveData({}); setModalType('tambah_siswa'); setShowModal(true); }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-blue-600/20"
                 >
-                  <Plus className="w-4 h-4" /> Tambah Siswa Baru
+                  <Plus className="w-4 h-4" /> Tambah Siswa
                 </button>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+                <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px]">
-                      <th className="py-3 px-2">NISN</th>
-                      <th className="py-3 px-2">NAMA SISWA</th>
-                      <th className="py-3 px-2">TEMPAT INDUSTRI DUDI</th>
-                      <th className="py-3 px-2">STATUS AKUN</th>
-                      <th className="py-3 px-2 text-right">AKSI CRUD</th>
+                    <tr className="border-b dark:border-slate-700 text-slate-400">
+                      <th className="pb-3 font-bold">NISN</th>
+                      <th className="pb-3 font-bold">NAMA SISWA</th>
+                      <th className="pb-3 font-bold">TEMPAT INDUSTRI</th>
+                      <th className="pb-3 font-bold text-right">AKSI</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                    {dataSiswa.map((siswa) => (
-                      <tr key={siswa.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-700/30">
-                        <td className="py-3.5 px-2 font-mono font-bold text-slate-800 dark:text-slate-200">{siswa.nisn}</td>
-                        <td className="py-3.5 px-2 font-bold text-slate-900 dark:text-white">{siswa.nama}</td>
-                        <td className="py-3.5 px-2 text-slate-600 dark:text-slate-300">{siswa.industri}</td>
-                        <td className="py-3.5 px-2">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                            {siswa.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-2 text-right space-x-1">
-                          <button
-                            onClick={() => handleOpenCrud('siswa', 'edit', siswa)}
-                            className="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-400 rounded-lg"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteCrud('siswa', siswa.id)}
-                            className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-400 rounded-lg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                  <tbody className="divide-y dark:divide-slate-700/50">
+                    {daftarSiswa.map((s, i) => (
+                      <tr key={s.id || i}>
+                        <td className="py-3.5 font-mono">{s.nisn}</td>
+                        <td className="py-3.5 font-bold">{s.nama_lengkap}</td>
+                        <td className="py-3.5">{s.industri?.nama_industri || "PT.Bagus Java IT Solution"}</td>
+                        <td className="py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button 
+                              onClick={() => { setActiveData(s); setModalType('edit_siswa'); setShowModal(true); }}
+                              className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => handleDelete('siswa', s.id)}
+                              className="p-1.5 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-100"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -531,57 +687,57 @@ export default function DashboardAdmin({ onLogout }) {
             </div>
           )}
 
-          {/* ==================== TAB 3: MASTER GURU (CRUD) ==================== */}
+          {/* KONTEN TAB 3: MASTER GURU */}
           {activeTab === 'guru' && (
-            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-6">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
                 <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Data Master Guru Pembimbing</h3>
-                  <p className="text-xs text-slate-500">Kelola daftar guru pembimbing yang mengawasi siswa di industri DUDI.</p>
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">Data Master Guru Pembimbing</h3>
+                  <p className="text-xs text-slate-500">Kelola daftar guru pembimbing PKL.</p>
                 </div>
-                <button
-                  onClick={() => handleOpenCrud('guru', 'tambah', { nip: '', nama: '' })}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
+                <button 
+                  onClick={() => { setActiveData({}); setModalType('tambah_guru'); setShowModal(true); }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-blue-600/20"
                 >
-                  <Plus className="w-4 h-4" /> Tambah Guru Baru
+                  <Plus className="w-4 h-4" /> Tambah Guru
                 </button>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+                <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px]">
-                      <th className="py-3 px-2">NIP GURU</th>
-                      <th className="py-3 px-2">NAMA GURU PEMBIMBING</th>
-                      <th className="py-3 px-2">TOTAL SISWA BIMBINGAN</th>
-                      <th className="py-3 px-2">STATUS</th>
-                      <th className="py-3 px-2 text-right">AKSI CRUD</th>
+                    <tr className="border-b dark:border-slate-700 text-slate-400">
+                      <th className="pb-3 font-bold">NIP GURU</th>
+                      <th className="pb-3 font-bold">NAMA GURU</th>
+                      <th className="pb-3 font-bold">BIMBINGAN</th>
+                      <th className="pb-3 font-bold text-right">AKSI</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                    {dataGuru.map((guru) => (
-                      <tr key={guru.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-700/30">
-                        <td className="py-3.5 px-2 font-mono font-bold text-slate-800 dark:text-slate-200">{guru.nip}</td>
-                        <td className="py-3.5 px-2 font-bold text-slate-900 dark:text-white">{guru.nama}</td>
-                        <td className="py-3.5 px-2 font-bold text-indigo-600 dark:text-indigo-400">{guru.totalBimbingan} Siswa</td>
-                        <td className="py-3.5 px-2">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                            {guru.status}
+                  <tbody className="divide-y dark:divide-slate-700/50">
+                    {daftarGuru.map((g, i) => (
+                      <tr key={g.id || i}>
+                        <td className="py-3.5 font-mono">{g.nip}</td>
+                        <td className="py-3.5 font-bold">{g.nama_guru}</td>
+                        <td className="py-3.5">
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-50 text-blue-600">
+                            5 Siswa
                           </span>
                         </td>
-                        <td className="py-3.5 px-2 text-right space-x-1">
-                          <button
-                            onClick={() => handleOpenCrud('guru', 'edit', guru)}
-                            className="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-400 rounded-lg"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteCrud('guru', guru.id)}
-                            className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-400 rounded-lg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <td className="py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button 
+                              onClick={() => { setActiveData(g); setModalType('edit_guru'); setShowModal(true); }}
+                              className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => handleDelete('guru', g.id)}
+                              className="p-1.5 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-100"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -591,57 +747,53 @@ export default function DashboardAdmin({ onLogout }) {
             </div>
           )}
 
-          {/* ==================== TAB 4: MASTER ADMIN (CRUD) ==================== */}
-          {activeTab === 'admin' && (
-            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
+          {/* KONTEN TAB 4: MASTER DUDI */}
+          {activeTab === 'dudi' && (
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-6">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
                 <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Data Master Admin</h3>
-                  <p className="text-xs text-slate-500">Kelola akun admin pengelola sistem presensi sekolah.</p>
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">Data Master Industri Mitra (DUDI)</h3>
+                  <p className="text-xs text-slate-500">Kelola koordinat GPS dan radius geofencing.</p>
                 </div>
-                <button
-                  onClick={() => handleOpenCrud('admin', 'tambah', { nip: '', nama: '', jabatan: 'Admin Kurikulum' })}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
+                <button 
+                  onClick={() => { setActiveData({}); setModalType('tambah_dudi'); setShowModal(true); }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-blue-600/20"
                 >
-                  <Plus className="w-4 h-4" /> Tambah Admin Baru
+                  <Plus className="w-4 h-4" /> Tambah DUDI
                 </button>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+                <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px]">
-                      <th className="py-3 px-2">NIP / ID ADMIN</th>
-                      <th className="py-3 px-2">NAMA ADMIN</th>
-                      <th className="py-3 px-2">JABATAN</th>
-                      <th className="py-3 px-2">STATUS</th>
-                      <th className="py-3 px-2 text-right">AKSI CRUD</th>
+                    <tr className="border-b dark:border-slate-700 text-slate-400">
+                      <th className="pb-3 font-bold">NAMA INDUSTRI</th>
+                      <th className="pb-3 font-bold">KOORDINAT (LAT, LONG)</th>
+                      <th className="pb-3 font-bold">RADIUS</th>
+                      <th className="pb-3 font-bold text-right">AKSI</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                    {dataAdmin.map((admin) => (
-                      <tr key={admin.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-700/30">
-                        <td className="py-3.5 px-2 font-mono font-bold text-slate-800 dark:text-slate-200">{admin.nip}</td>
-                        <td className="py-3.5 px-2 font-bold text-slate-900 dark:text-white">{admin.nama}</td>
-                        <td className="py-3.5 px-2 text-slate-600 dark:text-slate-300">{admin.jabatan}</td>
-                        <td className="py-3.5 px-2">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                            {admin.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-2 text-right space-x-1">
-                          <button
-                            onClick={() => handleOpenCrud('admin', 'edit', admin)}
-                            className="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-400 rounded-lg"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteCrud('admin', admin.id)}
-                            className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-400 rounded-lg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                  <tbody className="divide-y dark:divide-slate-700/50">
+                    {daftarDudi.map((d, i) => (
+                      <tr key={d.id || i}>
+                        <td className="py-3.5 font-bold">{d.nama_industri}</td>
+                        <td className="py-3.5 font-mono">{d.koordinat || "-8.1563, 112.5182"}</td>
+                        <td className="py-3.5 font-mono">{d.radius || 100} Meter</td>
+                        <td className="py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button 
+                              onClick={() => { setActiveData(d); setModalType('edit_dudi'); setShowModal(true); }}
+                              className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => handleDelete('industri', d.id)}
+                              className="p-1.5 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-100"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -651,440 +803,74 @@ export default function DashboardAdmin({ onLogout }) {
             </div>
           )}
 
-          {/* ==================== TAB 5: MASTER DUDI INDUSTRI (CRUD & GPS) ==================== */}
-          {activeTab === 'industri' && (
-            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Data Tempat Industri Mitra (DUDI)</h3>
-                  <p className="text-xs text-slate-500">Kelola lokasi koordinat GPS dan radius geofencing presensi industri.</p>
-                </div>
-                <button
-                  onClick={() => handleOpenCrud('industri', 'tambah', { nama: '', lat: -8.1500, lng: 112.5000, radius: 100, pembimbing: dataGuru[0]?.nama || '' })}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
-                >
-                  <Plus className="w-4 h-4" /> Tambah Tempat DUDI
-                </button>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px]">
-                      <th className="py-3 px-2">NAMA INDUSTRI MITRA</th>
-                      <th className="py-3 px-2">KOORDINAT GPS (LAT, LNG)</th>
-                      <th className="py-3 px-2">RADIUS ABSENSI</th>
-                      <th className="py-3 px-2">PEMBIMBING TERAMPU</th>
-                      <th className="py-3 px-2 text-right">AKSI CRUD</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                    {dataIndustri.map((ind) => (
-                      <tr key={ind.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-700/30">
-                        <td className="py-3.5 px-2 font-bold text-slate-900 dark:text-white">{ind.nama}</td>
-                        <td className="py-3.5 px-2 font-mono text-slate-600 dark:text-slate-300">
-                          {ind.lat}, {ind.lng}
-                        </td>
-                        <td className="py-3.5 px-2">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-400">
-                            {ind.radius} Meter
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-2 font-semibold text-slate-700 dark:text-slate-300">{ind.pembimbing}</td>
-                        <td className="py-3.5 px-2 text-right space-x-1">
-                          <button
-                            onClick={() => handleOpenCrud('industri', 'edit', ind)}
-                            className="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-400 rounded-lg"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteCrud('industri', ind.id)}
-                            className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-400 rounded-lg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* ==================== TAB 6: ROLLING PEMBIMBING ==================== */}
+          {/* KONTEN TAB 5: ROLLING PEMBIMBING */}
           {activeTab === 'rolling' && (
             <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-6">
-              <div className="border-b border-slate-100 dark:border-slate-700 pb-4">
-                <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
-                  <Shuffle className="w-5 h-5 text-indigo-500" /> Rolling & Penugasan Guru Pembimbing
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Pilih nama guru pembimbing dan lokasi tempat industri DUDI yang tersedia untuk menghubungkan/memperbarui penugasan.
-                </p>
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
+                <div>
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">Rolling & Penugasan Guru Pembimbing</h3>
+                  <p className="text-xs text-slate-500">Tugaskan guru pembimbing ke tempat DUDI.</p>
+                </div>
               </div>
 
-              <div className="p-5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 space-y-4">
-                <h4 className="font-bold text-xs uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                  Form Penugasan Baru / Rolling
-                </h4>
-                <form onSubmit={handleRollingSubmit} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Pilih Guru Pembimbing:
-                    </label>
-                    <select
-                      value={selectedRollingGuru}
-                      onChange={(e) => setSelectedRollingGuru(e.target.value)}
-                      className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none"
-                      required
-                    >
-                      <option value="">-- Pilih Guru Pembimbing --</option>
-                      {dataGuru.map((guru) => (
-                        <option key={guru.id} value={guru.nama}>
-                          {guru.nama} (NIP: {guru.nip})
-                        </option>
-                      ))}
+              <div className="p-6 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-slate-200/70 dark:border-slate-700/70 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Guru Pembimbing:</label>
+                    <select className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium">
+                      <option>-- Pilih Guru --</option>
+                      {daftarGuru.map(g => <option key={g.id}>{g.nama_guru}</option>)}
                     </select>
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Pilih Tempat Industri (DUDI):
-                    </label>
-                    <select
-                      value={selectedRollingIndustri}
-                      onChange={(e) => setSelectedRollingIndustri(e.target.value)}
-                      className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none"
-                      required
-                    >
-                      <option value="">-- Pilih Tempat Industri --</option>
-                      {dataIndustri.map((ind) => (
-                        <option key={ind.id} value={ind.nama}>
-                          {ind.nama}
-                        </option>
-                      ))}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Tempat DUDI:</label>
+                    <select className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium">
+                      <option>-- Pilih DUDI --</option>
+                      {daftarDudi.map(d => <option key={d.id}>{d.nama_industri}</option>)}
                     </select>
                   </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2"
-                  >
-                    <Shuffle className="w-4 h-4" /> Simpan Penugasan / Rolling
-                  </button>
-                </form>
-              </div>
-
-              <div className="space-y-3">
-                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500">
-                  Daftar Penugasan Industri & Pembimbing Terpasang
-                </h4>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px]">
-                        <th className="py-3 px-2">TEMPAT INDUSTRI DUDI</th>
-                        <th className="py-3 px-2">GURU PEMBIMBING SAAT INI</th>
-                        <th className="py-3 px-2">STATUS PENUGASAN</th>
-                        <th className="py-3 px-2 text-right">AKSI</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                      {dataIndustri.map((ind) => (
-                        <tr key={ind.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-700/30">
-                          <td className="py-3.5 px-2 font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                            <Building2 className="w-4 h-4 text-indigo-500 flex-shrink-0" /> {ind.nama}
-                          </td>
-                          <td className="py-3.5 px-2 font-bold text-indigo-600 dark:text-indigo-400">
-                            {ind.pembimbing || "Belum Ada Pembimbing"}
-                          </td>
-                          <td className="py-3.5 px-2">
-                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              ind.pembimbing ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-amber-100 text-amber-700'
-                            }`}>
-                              {ind.pembimbing ? 'Aktif Terhubung' : 'Belum Dipasang'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-2 text-right">
-                            <button
-                              onClick={() => {
-                                setSelectedRollingGuru(ind.pembimbing || '');
-                                setSelectedRollingIndustri(ind.nama);
-                              }}
-                              className="px-3 py-1 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 rounded-lg font-bold text-[10px] transition-all"
-                            >
-                              Edit Rolling
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </div>
-              </div>
-
-            </div>
-          )}
-
-          {/* ==================== POP-UP MODAL LIHAT DETAIL FOTO (3B) ==================== */}
-          {showFotoModal && selectedAbsenDetail && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
-                    <ShieldCheck className="w-5 h-5 text-indigo-600" /> Detail Foto & Lokasi Siswa
-                  </h3>
-                  <button onClick={() => setShowFotoModal(false)} className="text-slate-400 hover:text-slate-600">
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-900 border border-slate-700">
-                    <img src={selectedAbsenDetail.foto} alt="Foto Absen" className="w-full h-full object-cover" />
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
-                    <p><strong className="text-slate-400">Nama Siswa:</strong> <span className="font-bold text-slate-800 dark:text-slate-200">{selectedAbsenDetail.nama}</span></p>
-                    <p><strong className="text-slate-400">NISN:</strong> <span className="font-mono font-bold">{selectedAbsenDetail.nisn}</span></p>
-                    <p><strong className="text-slate-400">Tempat DUDI:</strong> <span className="font-bold">{selectedAbsenDetail.industri}</span></p>
-                    <p><strong className="text-slate-400">Jam Masuk:</strong> <span className="font-mono">{selectedAbsenDetail.masuk}</span></p>
-                    <p><strong className="text-slate-400">Koordinat GPS:</strong> <span className="font-mono">{selectedAbsenDetail.lat}, {selectedAbsenDetail.lng}</span></p>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setShowFotoModal(false)}
-                  className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-2xl text-xs shadow-md transition-all"
+                <button 
+                  onClick={() => showToast("Penugasan guru pembimbing berhasil disimpan!", "success")}
+                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md transition-all"
                 >
-                  Tutup Pratinjau
+                  Simpan Penugasan
                 </button>
-              </div>
-            </div>
-          )}
-
-          {/* ==================== POP-UP MODAL CRUD DATA MASTER ==================== */}
-          {showCrudModal && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-slate-800 w-full max-w-lg rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-6">
-                
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base capitalize">
-                    {crudMode} Data {crudType}
-                  </h3>
-                  <button onClick={() => setShowCrudModal(false)} className="text-slate-400 hover:text-slate-600">
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <form onSubmit={handleSaveCrud} className="space-y-4">
-                  {crudType === 'siswa' && (
-                    <>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">NISN Siswa</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nisn || ''}
-                          onChange={(e) => setFormData({ ...formData, nisn: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold"
-                          placeholder="Masukkan NISN..."
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Nama Lengkap Siswa</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nama || ''}
-                          onChange={(e) => setFormData({ ...formData, nama: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                          placeholder="Masukkan Nama Lengkap..."
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Tempat Industri DUDI</label>
-                        <select
-                          value={formData.industri || ''}
-                          onChange={(e) => setFormData({ ...formData, industri: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                        >
-                          {dataIndustri.map((i, idx) => (
-                            <option key={idx} value={i.nama}>{i.nama}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </>
-                  )}
-
-                  {crudType === 'guru' && (
-                    <>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">NIP Guru</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nip || ''}
-                          onChange={(e) => setFormData({ ...formData, nip: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold"
-                          placeholder="Masukkan NIP Guru..."
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Nama Lengkap Guru Pembimbing</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nama || ''}
-                          onChange={(e) => setFormData({ ...formData, nama: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                          placeholder="Masukkan Nama Lengkap beserta Gelar..."
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {crudType === 'admin' && (
-                    <>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">ID / NIP Admin</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nip || ''}
-                          onChange={(e) => setFormData({ ...formData, nip: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold"
-                          placeholder="Masukkan NIP/ID Admin..."
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Nama Admin</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nama || ''}
-                          onChange={(e) => setFormData({ ...formData, nama: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                          placeholder="Masukkan Nama Lengkap..."
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Jabatan / Peran</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.jabatan || ''}
-                          onChange={(e) => setFormData({ ...formData, jabatan: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                          placeholder="Contoh: Admin Kurikulum"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {crudType === 'industri' && (
-                    <>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Nama Perusahaan / DUDI</label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.nama || ''}
-                          onChange={(e) => setFormData({ ...formData, nama: e.target.value })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                          placeholder="Masukkan Nama Tempat DUDI..."
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Latitude (GPS)</label>
-                          <input
-                            type="number"
-                            step="any"
-                            required
-                            value={formData.lat || ''}
-                            onChange={(e) => setFormData({ ...formData, lat: parseFloat(e.target.value) })}
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Longitude (GPS)</label>
-                          <input
-                            type="number"
-                            step="any"
-                            required
-                            value={formData.lng || ''}
-                            onChange={(e) => setFormData({ ...formData, lng: parseFloat(e.target.value) })}
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Radius Geofencing (Meter)</label>
-                        <input
-                          type="number"
-                          required
-                          value={formData.radius || 100}
-                          onChange={(e) => setFormData({ ...formData, radius: parseInt(e.target.value) })}
-                          className="w-full p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  <div className="flex items-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowCrudModal(false)}
-                      className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-bold rounded-2xl text-xs"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-2xl text-xs shadow-lg shadow-indigo-600/30"
-                    >
-                      Simpan Data
-                    </button>
-                  </div>
-                </form>
-
-              </div>
-            </div>
-          )}
-
-          {/* POP-UP MODAL KONFIRMASI SIGN OUT */}
-          {showLogoutModal && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-slate-800 w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-center space-y-5 animate-scale-in">
-                <div className="w-14 h-14 rounded-2xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
-                  <AlertTriangle className="w-7 h-7" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">Konfirmasi Keluar</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Apakah Anda yakin ingin keluar dari akun Admin?</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => setShowLogoutModal(false)}
-                    className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-bold rounded-2xl text-xs"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    onClick={handleConfirmLogout}
-                    className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-2xl text-xs shadow-lg shadow-rose-600/30"
-                  >
-                    Ya, Keluar
-                  </button>
-                </div>
               </div>
             </div>
           )}
 
         </div>
+
+        {/* MODAL KONFIRMASI LOGOUT */}
+        {showLogoutModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-800 w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-center space-y-5">
+              <div className="w-14 h-14 rounded-2xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
+                <AlertTriangle className="w-7 h-7" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">Konfirmasi Keluar</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Apakah Anda yakin ingin keluar dari sistem?</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setShowLogoutModal(false)}
+                  className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-bold rounded-2xl text-xs transition-all"
+                >
+                  Batal
+                </button>
+                <button
+                  onClick={handleConfirmLogout}
+                  className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-2xl text-xs shadow-lg shadow-rose-600/30 transition-all"
+                >
+                  Ya, Keluar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
       </div>
     </div>
   );

@@ -1,46 +1,68 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Webcam from 'react-webcam';
 import { supabase } from '../lib/supabaseClient';
-// IMPORT LOGIKA 3A UNTUK VALIDASI JAM ABSEN SISWA
-import { validateStudentAttendanceWindow } from '../utils/attendanceHelper';
+import { getSystemConfig, validateStudentAttendanceWindow } from '../utils/attendanceHelper';
 import { 
   Camera, MapPin, CheckCircle2, Calendar, 
   Briefcase, Hash, ShieldCheck, X, RefreshCw, Sun, Moon, LogOut, RotateCcw,
-  Clock, AlertTriangle
+  Clock, AlertTriangle, FileText, Info, GraduationCap
 } from 'lucide-react';
 
 export default function DashboardSiswa({ onLogout }) {
-  // State Navigasi & Tema
   const [activeTab, setActiveTab] = useState('dashboard');
   const [showMethodModal, setShowMethodModal] = useState(false);
+  const [showIzinModal, setShowIzinModal] = useState(false);
+  const [showSuccessPopup, setShowSuccessPopup] = useState(false); 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [selectedMethod, setSelectedMethod] = useState('');
   const [darkMode, setDarkMode] = useState(false);
 
-  // State Data Real Supabase
+  const [izinJenis, setIzinJenis] = useState('Izin');
+  const [izinKeterangan, setIzinKeterangan] = useState('');
+
+  const [systemConfig, setSystemConfig] = useState(getSystemConfig());
+
   const [siswaData, setSiswaData] = useState({
     id: null,
     nama: "Memuat data...",
     nisn: "-",
+    jurusan: "Memuat jurusan...",
     tempatPkl: "Memuat lokasi..."
   });
   const [riwayatPresensi, setRiwayatPresensi] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
 
-  // State Kamera & GPS
+  // State Statistik Real-Time dari Database Absensi
+  const [statistikSiswa, setStatistikSiswa] = useState({
+    hadir: 0,
+    izin: 0,
+    sakit: 0,
+    alpha: 0
+  });
+
   const webcamRef = useRef(null);
   const [imgCaptured, setImgCaptured] = useState(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [location, setLocation] = useState({ lat: null, lng: null, address: 'Mendapatkan lokasi GPS...' });
   const [isGpsActive, setIsGpsActive] = useState(false);
 
-  // State Toast & Submitting
   const [toast, setToast] = useState({ show: false, message: '', submessage: '', type: 'success' });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 1. FETCH DATA SISWA DARI SUPABASE
   useEffect(() => {
     loadSiswaAndAbsensi();
+
+    const handleConfigChange = () => {
+      setSystemConfig(getSystemConfig());
+    };
+
+    window.addEventListener('systemConfigChanged', handleConfigChange);
+    const interval = setInterval(handleConfigChange, 5000);
+
+    return () => {
+      window.removeEventListener('systemConfigChanged', handleConfigChange);
+      clearInterval(interval);
+    };
   }, []);
 
   const loadSiswaAndAbsensi = async () => {
@@ -55,7 +77,8 @@ export default function DashboardSiswa({ onLogout }) {
           nisn,
           nama_lengkap,
           id_industri,
-          industri ( nama_industri )
+          industri ( nama_industri ),
+          jurusan ( nama_jurusan )
         `);
 
       if (authUser?.user?.id) {
@@ -71,10 +94,11 @@ export default function DashboardSiswa({ onLogout }) {
           id: siswa.id,
           nama: siswa.nama_lengkap,
           nisn: siswa.nisn,
+          jurusan: siswa.jurusan?.nama_jurusan || "Rekayasa Perangkat Lunak",
           tempatPkl: siswa.industri?.nama_industri || "PT PJB Karangkates Malang"
         });
 
-        fetchRiwayatAbsensi(siswa.id);
+        fetchRiwayatDanStatistikAbsensi(siswa.id);
       }
     } catch (err) {
       console.error("Gagal memuat data dari Supabase:", err);
@@ -83,27 +107,72 @@ export default function DashboardSiswa({ onLogout }) {
     }
   };
 
-  // 2. FETCH RIWAYAT ABSEN REAL
-  const fetchRiwayatAbsensi = async (siswaId) => {
+  // FETCH RIWAYAT & HITUNG STATISTIK REAL-TIME DARI TABEL ABSENSI
+  const fetchRiwayatDanStatistikAbsensi = async (siswaId) => {
     try {
-      const { data: logs } = await supabase
+      const { data: logs, error } = await supabase
         .from('absensi')
         .select('*')
         .eq('id_siswa', siswaId)
-        .order('created_at', { ascending: false })
-        .limit(7);
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
 
       if (logs && logs.length > 0) {
-        setRiwayatPresensi(logs);
+        setRiwayatPresensi(logs.slice(0, 7)); // Ambil 7 terakhir untuk riwayat
+
+        let countHadir = 0;
+        let countIzin = 0;
+        let countSakit = 0;
+        let countAlpha = 0;
+
+        logs.forEach(item => {
+          const st = (item.status || '').toLowerCase();
+          if (st.includes('hadir')) {
+            countHadir++;
+          } else if (st.includes('izin')) {
+            countIzin++;
+          } else if (st.includes('sakit')) {
+            countSakit++;
+          } else if (st.includes('alfa') || st.includes('alpha') || st.includes('ditolak')) {
+            countAlpha++;
+          }
+        });
+
+        setStatistikSiswa({
+          hadir: countHadir,
+          izin: countIzin,
+          sakit: countSakit,
+          alpha: countAlpha
+        });
+
       } else {
-        setRiwayatPresensi([
-          { tanggal: "Senin, 03 Ags 2026", jam_masuk: "06:48 WIB", jam_pulang: "16:02 WIB", metode: "WFO", status: "Hadir" },
-          { tanggal: "Jumat, 31 Jul 2026", jam_masuk: "06:55 WIB", jam_pulang: "16:00 WIB", metode: "WFO", status: "Hadir" }
-        ]);
+        setRiwayatPresensi([]);
+        setStatistikSiswa({ hadir: 0, izin: 0, sakit: 0, alpha: 0 });
       }
     } catch (err) {
       console.error("Gagal mengambil riwayat absensi:", err);
     }
+  };
+
+  const getJamMasuk = (log) => {
+    if (log.waktu_masuk) return log.waktu_masuk;
+    if (log.jam_masuk) return log.jam_masuk;
+    if (log.masuk) return log.masuk;
+    if (log.created_at) {
+      try {
+        const d = new Date(log.created_at);
+        return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch (e) {}
+    }
+    return '-';
+  };
+
+  const getJamPulang = (log) => {
+    if (log.waktu_pulang) return log.waktu_pulang;
+    if (log.jam_pulang) return log.jam_pulang;
+    if (log.pulang) return log.pulang;
+    return '-';
   };
 
   const triggerToast = (message, submessage = '', type = 'success') => {
@@ -113,7 +182,6 @@ export default function DashboardSiswa({ onLogout }) {
     }, 3500);
   };
 
-  // GPS Init
   const initGps = () => {
     setIsGpsActive(false);
     if ("geolocation" in navigator) {
@@ -134,12 +202,11 @@ export default function DashboardSiswa({ onLogout }) {
     }
   };
 
-  // REVISI LANGKAH 3A: VALIDASI RENTANG JAM ABSEN SISWA (07:00 - 17:00)
   const handleOpenPresensi = () => {
-    const timeCheck = validateStudentAttendanceWindow('07:00', '17:00');
-    if (!timeCheck.canAbsen) {
+    const timeCheck = validateStudentAttendanceWindow(); 
+    if (!timeCheck.allowed) {
       triggerToast("Absensi Tidak Diizinkan", timeCheck.message, "warning");
-      return; // Berhenti dan tidak membuka modal jika di luar jam 07.00 - 17.00
+      return; 
     }
     setShowMethodModal(true);
   };
@@ -163,11 +230,50 @@ export default function DashboardSiswa({ onLogout }) {
     setImgCaptured(null);
   };
 
-  // SIMPAN PRESENSI REAL DENGAN DOUBLE CHECK 3A
+  const handleSubmitIzin = async (e) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+
+    const now = new Date();
+    const formattedDate = now.toISOString().split('T')[0];
+
+    try {
+      const { error } = await supabase
+        .from('absensi')
+        .insert([
+          {
+            id_siswa: siswaData.id,
+            tanggal: formattedDate,
+            waktu_masuk: null,
+            keterangan: `${izinJenis}: ${izinKeterangan}`,
+            status: izinJenis.toLowerCase(), 
+            latitude: null,
+            longitude: null,
+            foto_masuk: null
+          }
+        ]);
+
+      if (error) throw error;
+
+      setShowIzinModal(false);
+      setIzinKeterangan('');
+      setIsSubmitting(false);
+
+      setActiveTab('dashboard');
+      loadSiswaAndAbsensi();
+      setShowSuccessPopup(true);
+
+    } catch (err) {
+      console.error("Gagal mengajukan izin:", err);
+      triggerToast("Terjadi Kesalahan", err.message || "Gagal mengirim pengajuan izin.", "warning");
+      setIsSubmitting(false);
+    }
+  };
+
+  // SIMPAN PRESENSI KE SUPABASE DENGAN KETERANGAN SPESIFIK WFO / WFA
   const handleSubmitPresensi = async () => {
-    // Double check jam saat tombol simpan diklik
-    const timeCheck = validateStudentAttendanceWindow('07:00', '17:00');
-    if (!timeCheck.canAbsen) {
+    const timeCheck = validateStudentAttendanceWindow();
+    if (!timeCheck.allowed) {
       triggerToast("Gagal Menyimpan Absen", timeCheck.message, "warning");
       return;
     }
@@ -175,24 +281,29 @@ export default function DashboardSiswa({ onLogout }) {
     setIsSubmitting(true);
     
     const now = new Date();
-    const formattedTime = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
-    const formattedDate = now.toLocaleDateString('id-ID', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' });
+    const formattedTime = now.toTimeString().split(' ')[0]; 
+    const formattedDate = now.toISOString().split('T')[0];
+
+    // Menentukan keterangan persis berdasarkan pilihan modal (WFO atau WFA)
+    const keteranganPresensi = selectedMethod.toLowerCase().includes('wfa') ? 'Hadir WFA' : 'Hadir WFO';
 
     try {
-      await supabase
+      const { error } = await supabase
         .from('absensi')
         .insert([
           {
             id_siswa: siswaData.id,
             tanggal: formattedDate,
-            jam_masuk: formattedTime,
-            metode: selectedMethod.includes('WFO') ? 'WFO' : 'WFA',
-            status: 'Hadir',
+            waktu_masuk: formattedTime,
+            keterangan: keteranganPresensi,
+            status: 'hadir',
             latitude: location.lat,
             longitude: location.lng,
-            foto: imgCaptured
+            foto_masuk: imgCaptured
           }
         ]);
+
+      if (error) throw error;
 
       triggerToast("Presensi Berhasil Dicatat!", "Data tersimpan di database...", "success");
       
@@ -204,12 +315,11 @@ export default function DashboardSiswa({ onLogout }) {
 
     } catch (err) {
       console.error("Gagal simpan presensi:", err);
-      triggerToast("Terjadi Kesalahan", "Gagal menyimpan absensi ke Supabase.", "warning");
+      triggerToast("Terjadi Kesalahan", err.message || "Gagal menyimpan absensi ke Supabase.", "warning");
       setIsSubmitting(false);
     }
   };
 
-  // REVISI LOGOUT
   const handleConfirmLogout = async () => {
     setShowLogoutModal(false);
     await supabase.auth.signOut().catch(() => {});
@@ -224,7 +334,6 @@ export default function DashboardSiswa({ onLogout }) {
     <div className={`${darkMode ? 'dark' : ''}`}>
       <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 transition-colors duration-300 p-4 md:p-8 relative">
         
-        {/* TOAST NOTIFIKASI */}
         {toast.show && (
           <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-md animate-bounce">
             <div className={`p-4 rounded-2xl shadow-2xl backdrop-blur-md border flex items-center gap-3 text-white ${
@@ -277,7 +386,7 @@ export default function DashboardSiswa({ onLogout }) {
                 title="Sign Out"
               >
                 <LogOut className="w-4 h-4" />
-                <span className="hidden md:inline">Sign Out</span>
+                <span className="hidden md:inline">Keluar</span>
               </button>
             </div>
           </header>
@@ -292,25 +401,54 @@ export default function DashboardSiswa({ onLogout }) {
                 
                 <div className="relative z-10 space-y-4">
                   <div>
-                   <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold block mb-0.5">Nama Siswa</span>
+                   <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold block mb-0.5">Selamat Datang Siswa</span>
                     <h2 className="text-2xl font-black tracking-tight">
                       {isLoadingData ? "Memuat..." : siswaData.nama}
                     </h2>
                   </div>
 
-                  <div className="flex items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
-                    <span className="font-bold text-blue-200 flex items-center gap-1">
-                      <Hash className="w-4 h-4 opacity-75" /> NISN:
-                    </span>
-                    <span className="font-mono font-extrabold text-white">{siswaData.nisn}</span>
-                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
+                      <span className="font-bold text-blue-200 flex items-center gap-1">
+                        <Hash className="w-4 h-4 opacity-75" /> NISN:
+                      </span>
+                      <span className="font-mono font-extrabold text-white">{siswaData.nisn}</span>
+                    </div>
 
-                  <div className="flex flex-wrap items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
-                    <span className="font-bold text-blue-200 flex items-center gap-1">
-                      <Briefcase className="w-4 h-4 opacity-75" /> Tempat Industri PKL:
-                    </span>
-                    <span className="font-bold text-white">{siswaData.tempatPkl}</span>
+                    <div className="flex items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
+                      <span className="font-bold text-blue-200 flex items-center gap-1">
+                        <GraduationCap className="w-4 h-4 opacity-75" /> Jurusan:
+                      </span>
+                      <span className="font-bold text-white">{siswaData.jurusan}</span>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-sm bg-black/20 px-3.5 py-2 rounded-xl border border-white/10 w-fit">
+                      <span className="font-bold text-blue-200 flex items-center gap-1">
+                        <Briefcase className="w-4 h-4 opacity-75" /> Industri PKL:
+                      </span>
+                      <span className="font-bold text-white">{siswaData.tempatPkl}</span>
+                    </div>
                   </div>
+                </div>
+              </div>
+
+              {/* KARTU STATISTIK 4 KOTAK REAL-TIME DARI DATABASE */}
+              <div className="grid grid-cols-4 gap-1.5 md:gap-3">
+                <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+                  <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Hadir</span>
+                  <h3 className="text-sm md:text-2xl font-black text-emerald-600">{statistikSiswa.hadir}</h3>
+                </div>
+                <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+                  <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Izin</span>
+                  <h3 className="text-sm md:text-2xl font-black text-amber-500">{statistikSiswa.izin}</h3>
+                </div>
+                <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+                  <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Sakit</span>
+                  <h3 className="text-sm md:text-2xl font-black text-slate-500 dark:text-slate-400">{statistikSiswa.sakit}</h3>
+                </div>
+                <div className="bg-white dark:bg-slate-800 p-2.5 md:p-5 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 text-center space-y-0.5 md:space-y-1">
+                  <span className="text-[8px] md:text-[11px] font-bold uppercase tracking-wider text-slate-400 block truncate">Alpha</span>
+                  <h3 className="text-sm md:text-2xl font-black text-rose-600">{statistikSiswa.alpha}</h3>
                 </div>
               </div>
 
@@ -318,17 +456,29 @@ export default function DashboardSiswa({ onLogout }) {
               <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 flex flex-col md:flex-row items-center justify-between gap-4">
                 <div className="space-y-1 text-center md:text-left">
                   <h3 className="font-bold text-slate-900 dark:text-white">Status Kehadiran Hari Ini</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Jam Operasional Absen: 07.00 - 17.00 WIB.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    Jam Absen: <span className="font-bold text-blue-600 dark:text-blue-400">07:00 - 16:00 WIB</span> <b>Lebih dari itu dianggap Alfa</b>
+                  </p>
                 </div>
-                <button
-                  onClick={handleOpenPresensi}
-                  className="w-full md:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2"
-                >
-                  <Camera className="w-5 h-5" /> Ambil Foto Kehadiran
-                </button>
+
+                <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full md:w-auto">
+                  <button
+                    onClick={() => setShowIzinModal(true)}
+                    className="w-full sm:w-auto px-5 py-3.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-2xl shadow-lg shadow-amber-500/30 transition-all flex items-center justify-center gap-2 text-xs md:text-sm"
+                  >
+                    <FileText className="w-4 h-4" /> Pengajuan Izin
+                  </button>
+
+                  <button
+                    onClick={handleOpenPresensi}
+                    className="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 text-xs md:text-sm"
+                  >
+                    <Camera className="w-4 h-4" /> Absen Kehadiran
+                  </button>
+                </div>
               </div>
 
-              {/* LOG ABSEN HARIAN (7 HARI TERAKHIR) */}
+              {/* LOG ABSEN HARIAN */}
               <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-700 space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
                   <h3 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
@@ -338,31 +488,49 @@ export default function DashboardSiswa({ onLogout }) {
                 </div>
 
                 <div className="space-y-2.5">
-                  {riwayatPresensi.map((log, index) => (
-                    <div 
-                      key={index}
-                      className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/60 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-3 transition-all hover:bg-slate-100/80 dark:hover:bg-slate-800/80"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          <span className="font-bold text-xs text-slate-800 dark:text-slate-200">{log.tanggal}</span>
-                          {log.metode && log.metode !== '-' && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
-                              {log.metode}
-                            </span>
+                  {riwayatPresensi.map((log, index) => {
+                    const statusLower = log.status?.toLowerCase() || '';
+                    const isIzinOrSakit = statusLower.includes('izin') || statusLower.includes('sakit');
+
+                    return (
+                      <div 
+                        key={index}
+                        className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/60 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-3 transition-all hover:bg-slate-100/80 dark:hover:bg-slate-800/80"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-700 dark:text-slate-300">
+                          <Calendar className="w-4 h-4 text-slate-400" />
+                          <span className="font-bold text-slate-900 dark:text-white">{log.tanggal || log.date}</span>
+                          
+                          <span className="text-slate-300 dark:text-slate-600">|</span>
+                          <span>Masuk: <strong className="text-slate-900 dark:text-white">{getJamMasuk(log)}</strong></span>
+                          
+                          <span className="text-slate-300 dark:text-slate-600">|</span>
+                          <span>Pulang: <strong className="text-slate-900 dark:text-white">{getJamPulang(log)}</strong></span>
+
+                          {log.keterangan && (
+                            <>
+                              <span className="text-slate-300 dark:text-slate-600">|</span>
+                              <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border ${
+                                isIzinOrSakit 
+                                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400 border-amber-200 dark:border-amber-900' 
+                                  : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900'
+                              }`}>
+                                {log.keterangan}
+                              </span>
+                            </>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-5">
-                          Masuk: <span className="font-semibold text-slate-700 dark:text-slate-300">{log.jam_masuk || log.jamMasuk}</span> | Pulang: <span className="font-semibold text-slate-700 dark:text-slate-300">{log.jam_pulang || log.jamPulang || "-"}</span>
-                        </p>
-                      </div>
 
-                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                        {log.status || "Hadir"}
-                      </span>
-                    </div>
-                  ))}
+                        <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border ${
+                          isIzinOrSakit
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-400 border-amber-200 dark:border-amber-900' 
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900'
+                        }`}>
+                          {log.status || "Hadir"}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -387,7 +555,6 @@ export default function DashboardSiswa({ onLogout }) {
                 </button>
               </div>
 
-              {/* Frame Kamera */}
               <div className="relative aspect-square md:aspect-video rounded-2xl bg-slate-900 overflow-hidden flex items-center justify-center border-2 border-slate-700">
                 {!imgCaptured ? (
                   <>
@@ -409,7 +576,6 @@ export default function DashboardSiswa({ onLogout }) {
                 )}
               </div>
 
-              {/* Status GPS & Kamera */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2">
@@ -431,7 +597,6 @@ export default function DashboardSiswa({ onLogout }) {
                 </div>
               </div>
 
-              {/* Tombol Aksi Kamera */}
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => setActiveTab('dashboard')}
@@ -488,7 +653,7 @@ export default function DashboardSiswa({ onLogout }) {
                     <Briefcase className="w-6 h-6" />
                   </div>
                   <h3 className="text-lg font-bold text-slate-900 dark:text-white">Pilih Metode Kehadiran</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Silakan pilih sistem kerja pelaksanaan Praktik Kerja Lapangan Anda hari ini.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Silakan pilih pelaksanaan Praktik Kerja Lapangan Anda hari ini.</p>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3">
@@ -498,7 +663,7 @@ export default function DashboardSiswa({ onLogout }) {
                   >
                     <div>
                       <h4 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-blue-600 text-sm">WFO (Work From Office)</h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Hadir fisik secara langsung di lokasi kantor/industri mitra.</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Hadir fisik secara langsung di lokasi industri</p>
                     </div>
                     <div className="w-5 h-5 rounded-full border-2 border-slate-300 group-hover:border-blue-500 flex items-center justify-center">
                       <div className="w-2.5 h-2.5 rounded-full bg-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -511,7 +676,7 @@ export default function DashboardSiswa({ onLogout }) {
                   >
                     <div>
                       <h4 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-blue-600 text-sm">WFA (Work From Anywhere)</h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Penugasan kedinasan / kerja fleksibel dari luar lokasi kantor.</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Penugasan kerja fleksibel dari luar lokasi industri</p>
                     </div>
                     <div className="w-5 h-5 rounded-full border-2 border-slate-300 group-hover:border-blue-500 flex items-center justify-center">
                       <div className="w-2.5 h-2.5 rounded-full bg-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -530,7 +695,98 @@ export default function DashboardSiswa({ onLogout }) {
             </div>
           )}
 
-          {/* POP-UP MODAL KONFIRMASI SIGN OUT */}
+          {/* POP-UP MODAL PENGAJUAN IZIN / SAKIT */}
+          {showIzinModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-6">
+                
+                <div className="flex items-center justify-between border-b dark:border-slate-700 pb-3">
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-amber-500" /> Pengajuan Izin / Sakit Siswa
+                  </h3>
+                  <button onClick={() => setShowIzinModal(false)} className="text-slate-400 hover:text-slate-600">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSubmitIzin} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Status Pengajuan</label>
+                    <select
+                      value={izinJenis}
+                      onChange={(e) => setIzinJenis(e.target.value)}
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white"
+                    >
+                      <option value="Izin">Izin Keperluan</option>
+                      <option value="Sakit">Sakit</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Keterangan / Alasan</label>
+                    <textarea
+                      required
+                      rows={3}
+                      placeholder="Tuliskan alasan lengkap pengajuan izin/sakit..."
+                      value={izinKeterangan}
+                      onChange={(e) => setIzinKeterangan(e.target.value)}
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-900 border dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white resize-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowIzinModal(false)}
+                      className="flex-1 py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-2xl text-xs"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-2xl text-xs shadow-lg shadow-amber-500/30 flex items-center justify-center gap-2"
+                    >
+                      {isSubmitting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                      Kirim Pengajuan
+                    </button>
+                  </div>
+                </form>
+
+              </div>
+            </div>
+          )}
+
+          {/* POP-UP MODAL TENGAH */}
+          {showSuccessPopup && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-800 w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-center space-y-5 animate-bounce-in">
+                
+                <div className="w-14 h-14 rounded-2xl bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400 mx-auto flex items-center justify-center shadow-md">
+                  <Info className="w-7 h-7" />
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-base font-black text-slate-900 dark:text-white uppercase tracking-wide">
+                    ORANG TUA WAJIB MENGIZINKAN KE SEKOLAH
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Pengajuan izin/sakit Anda berhasil dikirim dan masuk ke daftar antrean konfirmasi Guru Pembimbing serta Admin Sekolah.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setShowSuccessPopup(false)}
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl text-xs shadow-lg shadow-blue-600/30 transition-all"
+                >
+                  Mengerti & Tutup
+                </button>
+
+              </div>
+            </div>
+          )}
+
+          {/* MODAL KONFIRMASI SIGN OUT */}
           {showLogoutModal && (
             <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white dark:bg-slate-800 w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-center space-y-5 animate-scale-in">
@@ -541,7 +797,7 @@ export default function DashboardSiswa({ onLogout }) {
 
                 <div className="space-y-1">
                   <h3 className="text-lg font-bold text-slate-900 dark:text-white">Konfirmasi Keluar</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Apakah Anda yakin ingin keluar dari akun sistem presensi ini?</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Apakah Anda yakin ingin keluar dari sistem presensi ini?</p>
                 </div>
 
                 <div className="flex items-center gap-3">

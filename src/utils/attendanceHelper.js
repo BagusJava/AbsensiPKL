@@ -6,70 +6,84 @@ export function getSystemConfig() {
   if (saved) {
     try {
       return JSON.parse(saved);
-    } catch (e) {
-      // fallback
-    }
+    } catch (e) {}
   }
+  // Default konfigurasi aman jika belum disetting
   return {
-    attendanceStart: "07:00",
-    attendanceEnd: "17:00",
-    photoWindow1Start: "11:00",
-    photoWindow1End: "12:00",
-    photoWindow2Start: "18:00",
-    photoWindow2End: "05:00",
+    attendanceStart: "06:00",
+    attendanceEnd: "09:00",
+    photoWindow1Start: "06:00",
+    photoWindow1End: "18:00",
   };
 }
 
-// Simpan konfigurasi sistem
+// Simpan konfigurasi sistem & trigger event agar komponen lain langsung update
 export function saveSystemConfig(newConfig) {
   localStorage.setItem('stack_presensi_config', JSON.stringify(newConfig));
+  // Kirim event kustom agar Dashboard tahu ada perubahan setting jam
+  window.dispatchEvent(new Event('systemConfigChanged'));
+}
+
+// Fungsi konversi string jam (misal "07:00") ke total menit dari tengah malam
+function timeToMinutes(timeStr) {
+  if (!timeStr) return 0;
+  const [h, m] = String(timeStr).split(':').map(num => parseInt(num, 10) || 0);
+  return h * 60 + m;
 }
 
 // Validasi apakah jam sekarang masuk dalam rentang jam absensi siswa
 export function validateAttendanceTime() {
   const config = getSystemConfig();
   const now = new Date();
-  const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  
-  const isOpen = currentTime >= config.attendanceStart && currentTime <= config.attendanceEnd;
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+  const startMin = timeToMinutes(config.attendanceStart || "06:00");
+  const endMin = timeToMinutes(config.attendanceEnd || "09:00");
+
+  let isOpen = false;
+  if (startMin <= endMin) {
+    isOpen = currentMinutes >= startMin && currentMinutes <= endMin;
+  } else {
+    isOpen = currentMinutes >= startMin || currentMinutes <= endMin;
+  }
+
   return {
     allowed: isOpen,
-    message: isOpen ? "Absensi dibuka" : `Absensi hanya dapat dilakukan pukul ${config.attendanceStart} - ${config.attendanceEnd}`
+    message: isOpen ? "Absensi dibuka" : `Absensi hanya dapat dilakukan pukul ${config.attendanceStart} - ${config.attendanceEnd} WIB`
   };
 }
 
-// Validasi apakah guru/admin diizinkan melihat foto berdasarkan jam yang diatur super admin
+// Alias fungsi yang dipanggil oleh Dashboard Siswa
+export function validateStudentAttendanceWindow() {
+  return validateAttendanceTime();
+}
+
+// Validasi rentang jam akses lihat foto detail (untuk Guru, Admin, & SuperAdmin)
 export function validatePhotoViewAccess() {
   const config = getSystemConfig();
+  const startStr = config.photoWindow1Start || "06:00";
+  const endStr = config.photoWindow1End || "18:00";
+
   const now = new Date();
-  const currentHour = now.getHours();
-  const currentMinute = now.getMinutes();
-  const currentTimeMin = currentHour * 60 + currentMinute;
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
-  const toMin = (timeStr) => {
-    const [h, m] = timeStr.split(':').map(Number);
-    return h * 60 + m;
-  };
+  const startMin = timeToMinutes(startStr);
+  const endMin = timeToMinutes(endStr);
 
-  const start1 = toMin(config.photoWindow1Start);
-  const end1 = toMin(config.photoWindow1End);
-  const start2 = toMin(config.photoWindow2Start);
-  const end2 = toMin(config.photoWindow2End);
-
-  let inWindow1 = currentTimeMin >= start1 && currentTimeMin <= end1;
-  let inWindow2 = false;
-  if (start2 > end2) {
-    inWindow2 = currentTimeMin >= start2 || currentTimeMin <= end2;
+  let isAllowed = false;
+  if (startMin <= endMin) {
+    isAllowed = currentMinutes >= startMin && currentMinutes <= endMin;
   } else {
-    inWindow2 = currentTimeMin >= start2 && currentTimeMin <= end2;
+    isAllowed = currentMinutes >= startMin || currentMinutes <= endMin;
   }
 
-  const allowed = inWindow1 || inWindow2;
-
   return {
-    allowed,
-    message: allowed 
-      ? "Akses foto diizinkan." 
-      : `Akses foto hanya diizinkan pada pukul ${config.photoWindow1Start} - ${config.photoWindow1End} atau ${config.photoWindow2Start} - ${config.photoWindow2End}.`
+    allowed: isAllowed,
+    message: isAllowed ? "Akses foto diizinkan." : `Akses foto detail dikunci. Waktu akses yang diizinkan: ${startStr} - ${endStr} WIB.`
   };
+}
+
+// Alias fungsi pendukung lainnya
+export function validatePhotoAccessWindow() {
+  return validatePhotoViewAccess();
 }
