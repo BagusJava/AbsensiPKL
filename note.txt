@@ -26,3 +26,85 @@ NISN 3: 0068291029 (Nama: Ahmad Rayhan Pratama)
 
 Password Siswa: Kombinasi 5 digit belakang NISN (dibalik) 
 + 2 huruf depan nama (Contoh untuk Ahmad Fauzi: 60262AH atau smkn1kepanjen2026)
+
+===============
+
+Siap, Pak Bagus! Seluruh **12 Gambar Struktur Database Supabase** telah saya pelajari secara menyeluruh.
+
+Berikut adalah penjelasan komprehensif, bedah fungsi tiap tabel, serta jawaban langsung atas pertanyaan-pertanyaan yang Bapak ajukan:
+
+---
+
+## 1. Jawaban Pertanyaan Khusus Bapak
+
+### A. Tabel `guru_industri` (Gambar 8)
+
+* **Pertanyaan**: *"Ini buat apa? Apakah buat rolling pembimbing?"*
+* **Penjelasan**: **Tepat sekali!** Dalam perancangan *database*, ini disebut **Junction Table / Pivot Table** (penghubung relasi *Many-to-Many* antara tabel `guru` dan tabel `industri`).
+* **Fungsi Utama**:
+* **Rolling Pembimbing**: Guru pembimbing bisa berganti/di-rolling mengampu industri yang berbeda tanpa mengacaukan struktur tabel `guru`.
+* **Fleksibilitas Pembimbingan**: 1 Guru Pembimbing bisa membina **beberapa Industri sekaligus** (misal: Pak Bagus membina *PT. Bagus Java IT Solution* dan *CV. Nusantara*), dan 1 Industri bisa ditangani lebih dari 1 guru.
+
+
+
+---
+
+### B. Tabel `profiles` (Gambar 5)
+
+* **Pertanyaan**: *"Tabel profiles ini dipakai ndak ya?"*
+* **Penjelasan**: **Sangat dipakai dan amat penting!**
+* **Fungsi Utama**:
+* Tabel ini terhubung langsung dengan **Supabase Auth (`auth.users`)** untuk mengelola hak akses (*Role-Based Access Control*).
+* Kolom `id` di `profiles` bernilai sama persis dengan `id` di Supabase Auth. Tabel ini bertugas menentukan apakah user yang baru saja *login* memiliki hak akses sebagai `siswa`, `guru`, `admin`, atau `superadmin`.
+
+
+
+---
+
+### C. Tabel `app_settings` (Gambar 10)
+
+* **Pertanyaan**: *"Dibuat apa ini jelasin"*
+* **Penjelasan**: Tempat menyimpan **Konfigurasi Global Aplikasi secara Dinamis**.
+* **Fungsi Utama**:
+* Menentukan batasan operasional presensi, seperti `absen_start = 07:00` dan `absen_end = 17:00`.
+* **Manfaat**: Jika suatu hari SMKN 1 Kepanjen ingin mengubah jam masuk/pulang presensi, Admin cukup mengubah nilai pada tabel ini di Supabase tanpa perlu mengubah baris kode React/Frontend sama sekali.
+
+
+
+---
+
+### D. Temuan Tabel `siswa` & `id_jurusan` (Gambar 4)
+
+* **Catatan**: Di Gambar 4, terlihat kolom `id_jurusan` pada hampir seluruh baris siswa masih bernilai **`NULL`**.
+* **Dampak ke Aplikasi**: Inilah penyebab kenapa saat aplikasi melakukan *query JOIN* antara `siswa` dan `jurusan`, nama jurusan siswa sempat tidak terbaca.
+* **Saran**: Kolom `id_jurusan` pada tabel `siswa` sebaiknya diisi dengan `id` (UUID) dari tabel `jurusan` (Gambar 1 & 6) agar relasi jurusan siswa menjadi utuh dan otomatis terikat.
+
+---
+
+### E. Temuan Tabel `absensi` & Foto Webcam (Gambar 12)
+
+* **Catatan**: Terlihat jelas pada Gambar 12, kolom `foto_masuk` menyimpan string berformat **`data:image/jpeg;base64,/9j/4AAQSkZ...`**.
+* **Pentingnya Pembacaan Foto**: Karena siswa mengambil foto presensi langsung dari webcam browser, gambarnya disimpan sebagai *Base64 String*. Di Frontend `DashboardGuru.jsx`, variabel `foto_masuk` inilah yang ditarik langsung ke atribut `<img src={detailAbsen.fotoUrl} />` agar jepretan foto asli siswa muncul di layar Bapak.
+
+---
+
+## 2. Peta Ringkasan Seluruh Skema Database
+
+| Gambar | Nama Tabel | Kategori | Fungsi Utama |
+| --- | --- | --- | --- |
+| **Gambar 1 & 6** | `jurusan` | Master Data | Menyimpan daftar program keahlian/jurusan di sekolah (RPL, TKJ, TKR, TSM, TEI). |
+| **Gambar 3** | `usulan_lokasi_industri` | Transaksi / Fitur | Menampung titik koordinat GPS (Latitude/Longitude) lokasi DUDI yang diusulkan. |
+| **Gambar 4** | `siswa` | User Profile | Data profil siswa PKL (NISN, Nama, relasi `id_industri` & `id_jurusan`). |
+| **Gambar 5** | `profiles` | Auth System | Memetakan *Role* user (`siswa`, `guru`, `admin`, `superadmin`) dari Supabase Auth. |
+| **Gambar 7** | `industri` | Master Data | Data Industri / DUDI Mitra PKL (Nama PT/CV, Alamat, dan Titik GPS Radius). |
+| **Gambar 8** | `guru_industri` | Relasi (Pivot) | Memetakan pembagian/rolling tugas Guru Pembimbing ke Industri Mitra. |
+| **Gambar 9** | `guru` | User Profile | Data profil Guru Pembimbing (NIP, Nama Lengkap, Titik Pengampuan). |
+| **Gambar 10** | `app_settings` | Konfigurasi | Pengaturan sistem dinamis (Jam Buka/Tutup Presensi). |
+| **Gambar 11** | `admin` | User Profile | Data akun pengelola/administrator sistem aplikasi. |
+| **Gambar 12** | `absensi` | Transaksi Utama | Catatan log presensi siswa (Tanggal, Jam Masuk/Pulang, Status, GPS, & Foto Base64). |
+
+---
+
+Struktur *database* Supabase Bapak sudah terencana sangat rapi dan komprehensif untuk skala aplikasi Presensi Magang/PKL Sekolah.
+
+============
