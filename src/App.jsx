@@ -1,162 +1,122 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from './lib/supabaseClient';
-import DashboardSiswa from './components/DashboardSiswa';
-import DashboardGuru from './components/DashboardGuru';
-import DashboardAdmin from './components/DashboardAdmin';
-import DashboardSuperAdmin from './components/DashboardSuperAdmin';
+import { useState } from 'react'
+import reactLogo from './assets/react.svg'
+import viteLogo from './assets/vite.svg'
+import heroImg from './assets/hero.png'
+import './App.css'
 
-export default function App() {
-  const [session, setSession] = useState(null);
-  const [role, setRole] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [isDark, setIsDark] = useState(false);
+function App() {
+  const [count, setCount] = useState(0)
 
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [errorLogin, setErrorLogin] = useState('');
-
-  // Logika mendeteksi dan mengatur tema
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('theme');
-    if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-      document.documentElement.classList.add('dark');
-      setIsDark(true);
-    } else {
-      document.documentElement.classList.remove('dark');
-      setIsDark(false);
-    }
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      if (session) cekRoleUser(session.user.id);
-      else setLoading(false);
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session) cekRoleUser(session.user.id);
-      else { setRole(null); setLoading(false); }
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  const toggleTheme = () => {
-    if (isDark) {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
-      setIsDark(false);
-    } else {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
-      setIsDark(true);
-    }
-  };
-
-  const cekRoleUser = async (userId) => {
-    try {
-      const { data, error } = await supabase.from('profiles').select('role').eq('id', userId).maybeSingle();
-      if (error) throw error;
-      setRole(data ? data.role : 'siswa');
-    } catch (err) {
-      setRole('siswa');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setErrorLogin('');
-    setLoading(true);
-    try {
-      const emailLogin = username.includes('@') ? username : `${username}@smk.internal`;
-      const { error } = await supabase.auth.signInWithPassword({ email: emailLogin, password: password });
-      if (error) throw error;
-    } catch (err) {
-      setErrorLogin('Gagal Login: Periksa kembali NISN/NIP dan Password Anda.');
-      setLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setRole(null);
-    setSession(null);
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 dark:bg-slate-950 flex items-center justify-center text-blue-600 dark:text-blue-400">
-        <p className="animate-pulse font-bold text-lg">Memuat Aplikasi...</p>
-      </div>
-    );
-  }
-
-  // --- HALAMAN LOGIN ---
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-gray-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4 font-sans text-gray-800 dark:text-white transition-colors duration-300">
-        <button onClick={toggleTheme} className="absolute top-6 right-6 p-3 bg-white dark:bg-slate-800 rounded-full shadow-md text-xl transition-transform hover:scale-110">
-          {isDark ? '☀️' : '🌙'}
-        </button>
-
-        <div className="bg-white dark:bg-slate-900 p-8 sm:p-10 rounded-[2rem] shadow-xl max-w-md w-full border border-gray-100 dark:border-slate-800 transition-colors duration-300">
-          <div className="bg-blue-600 text-white rounded-2xl p-6 mb-8 shadow-md text-center transform -translate-y-4">
-            <h1 className="text-2xl font-bold tracking-wide">STACK PRESENSI</h1>
-            <p className="text-blue-100 text-sm mt-1">Sistem Kehadiran PKL Terpadu</p>
-          </div>
-
-          {errorLogin && (
-            <div className="bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 p-4 rounded-xl text-sm font-medium text-center mb-6 border border-red-100 dark:border-red-500/20">
-              {errorLogin}
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} className="space-y-5">
-            <div>
-              <label className="block text-gray-500 dark:text-slate-400 text-xs font-semibold uppercase mb-2 ml-1">Username </label>
-              <input 
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Contoh: 2026001 atau admin"
-                className="w-full bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-900 dark:text-white px-4 py-3.5 rounded-xl text-sm focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-gray-500 dark:text-slate-400 text-xs font-semibold uppercase mb-2 ml-1">Password</label>
-              <input 
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-900 dark:text-white px-4 py-3.5 rounded-xl text-sm focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
-                required
-              />
-            </div>
-            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-2xl transition-all shadow-lg shadow-blue-600/30 mt-4">
-              Log In
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  // --- MAIN LAYOUT DASHBOARD (BERSIH TANPA HEADER GANDA) ---
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-slate-950 text-gray-800 dark:text-slate-200 font-sans transition-colors duration-300">
-      {role === 'superadmin' ? (
-        <DashboardSuperAdmin onLogout={handleLogout} />
-      ) : role === 'admin' ? (
-        <DashboardAdmin onLogout={handleLogout} />
-      ) : role === 'guru' ? (
-        <DashboardGuru onLogout={handleLogout} />
-      ) : (
-        <DashboardSiswa onLogout={handleLogout} />
-      )}
-    </div>
-  );
+    <>
+      <section id="center">
+        <div className="hero">
+          <img src={heroImg} className="base" width="170" height="179" alt="" />
+          <img src={reactLogo} className="framework" alt="React logo" />
+          <img src={viteLogo} className="vite" alt="Vite logo" />
+        </div>
+        <div>
+          <h1>Get started</h1>
+          <p>
+            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
+          </p>
+        </div>
+        <button
+          type="button"
+          className="counter"
+          onClick={() => setCount((count) => count + 1)}
+        >
+          Count is {count}
+        </button>
+      </section>
+
+      <div className="ticks"></div>
+
+      <section id="next-steps">
+        <div id="docs">
+          <svg className="icon" role="presentation" aria-hidden="true">
+            <use href="/icons.svg#documentation-icon"></use>
+          </svg>
+          <h2>Documentation</h2>
+          <p>Your questions, answered</p>
+          <ul>
+            <li>
+              <a href="https://vite.dev/" target="_blank">
+                <img className="logo" src={viteLogo} alt="" />
+                Explore Vite
+              </a>
+            </li>
+            <li>
+              <a href="https://react.dev/" target="_blank">
+                <img className="button-icon" src={reactLogo} alt="" />
+                Learn more
+              </a>
+            </li>
+          </ul>
+        </div>
+        <div id="social">
+          <svg className="icon" role="presentation" aria-hidden="true">
+            <use href="/icons.svg#social-icon"></use>
+          </svg>
+          <h2>Connect with us</h2>
+          <p>Join the Vite community</p>
+          <ul>
+            <li>
+              <a href="https://github.com/vitejs/vite" target="_blank">
+                <svg
+                  className="button-icon"
+                  role="presentation"
+                  aria-hidden="true"
+                >
+                  <use href="/icons.svg#github-icon"></use>
+                </svg>
+                GitHub
+              </a>
+            </li>
+            <li>
+              <a href="https://chat.vite.dev/" target="_blank">
+                <svg
+                  className="button-icon"
+                  role="presentation"
+                  aria-hidden="true"
+                >
+                  <use href="/icons.svg#discord-icon"></use>
+                </svg>
+                Discord
+              </a>
+            </li>
+            <li>
+              <a href="https://x.com/vite_js" target="_blank">
+                <svg
+                  className="button-icon"
+                  role="presentation"
+                  aria-hidden="true"
+                >
+                  <use href="/icons.svg#x-icon"></use>
+                </svg>
+                X.com
+              </a>
+            </li>
+            <li>
+              <a href="https://bsky.app/profile/vite.dev" target="_blank">
+                <svg
+                  className="button-icon"
+                  role="presentation"
+                  aria-hidden="true"
+                >
+                  <use href="/icons.svg#bluesky-icon"></use>
+                </svg>
+                Bluesky
+              </a>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <div className="ticks"></div>
+      <section id="spacer"></section>
+    </>
+  )
 }
+
+export default App
