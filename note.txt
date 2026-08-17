@@ -1,0 +1,479 @@
+-- ============================================================
+-- 1. AKTIFKAN EKSTENSI PGCRYPTO UNTUK HASHING PASSWORD (BCRYPT)
+-- ============================================================
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ============================================================
+-- 2. TAMBAH KOLOM USERNAME & PASSWORD PADA TB_GURU DAN TB_SISWA
+-- ============================================================
+ALTER TABLE public.tb_guru 
+ADD COLUMN IF NOT EXISTS username VARCHAR(50) UNIQUE,
+ADD COLUMN IF NOT EXISTS password TEXT;
+
+ALTER TABLE public.tb_siswa 
+ADD COLUMN IF NOT EXISTS username VARCHAR(50) UNIQUE,
+ADD COLUMN IF NOT EXISTS password TEXT;
+
+-- ============================================================
+-- 3. GENERATE USERNAME & HASHED PASSWORD UNTUK TB_GURU
+-- ============================================================
+UPDATE public.tb_guru
+SET 
+    -- Username: Nama depan huruf kecil (contoh: 'bagus')
+    username = LOWER(split_part(nama_lengkap, ' ', 1)),
+    
+    -- Password: Hash bcrypt dari 4 Digit NIP + 2 Huruf Nama Depan (contoh: '1992BA')
+    password = crypt(
+        SUBSTRING(nip FROM 1 FOR 4) || UPPER(SUBSTRING(split_part(nama_lengkap, ' ', 1) FROM 1 FOR 2)),
+        gen_salt('bf')
+    )
+WHERE nama_lengkap IS NOT NULL AND nip IS NOT NULL;
+
+-- ============================================================
+-- 4. GENERATE USERNAME & HASHED PASSWORD UNTUK TB_SISWA
+-- ============================================================
+UPDATE public.tb_siswa
+SET 
+    -- Username: Nama depan huruf kecil (contoh: 'amira')
+    username = LOWER(split_part(nama_lengkap, ' ', 1)),
+    
+    -- Password: Hash bcrypt dari 4 Digit NISN + 2 Huruf Nama Depan (contoh: '0123AM')
+    password = crypt(
+        SUBSTRING(nisn FROM 1 FOR 4) || UPPER(SUBSTRING(split_part(nama_lengkap, ' ', 1) FROM 1 FOR 2)),
+        gen_salt('bf')
+    )
+WHERE nama_lengkap IS NOT NULL AND nisn IS NOT NULL;
+====
+-- FUNGSI VERIFIKASI LOGIN GURU
+CREATE OR REPLACE FUNCTION verify_login_guru(p_username TEXT, p_password TEXT)
+RETURNS TABLE (
+    id UUID,
+    nip VARCHAR,
+    nama_lengkap TEXT,
+    no_hp VARCHAR
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT g.id, g.nip, g.nama_lengkap, g.no_hp
+    FROM public.tb_guru g
+    WHERE (g.username = p_username OR g.nip = p_username)
+      AND g.password = crypt(p_password, g.password);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- FUNGSI VERIFIKASI LOGIN SISWA
+CREATE OR REPLACE FUNCTION verify_login_siswa(p_username TEXT, p_password TEXT)
+RETURNS TABLE (
+    id UUID,
+    nisn VARCHAR,
+    nama_lengkap TEXT,
+    id_jurusan UUID
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT s.id, s.nisn, s.nama_lengkap, s.id_jurusan
+    FROM public.tb_siswa s
+    WHERE (s.username = p_username OR s.nisn = p_username)
+      AND s.password = crypt(p_password, s.password);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+===
+
+-- ============================================================
+-- 1. HAPUS TABEL & FUNGSI LAMA (JIKA PERNAH DIBUAT)
+-- ============================================================
+DROP TABLE IF EXISTS public.tb_admin CASCADE;
+DROP FUNCTION IF EXISTS verify_login_admin(text, text);
+
+-- ============================================================
+-- 2. TABEL MASTER USER (ADMIN & SUPERADMIN)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.tb_user (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    username VARCHAR(50) UNIQUE NOT NULL,
+    password TEXT NOT NULL,
+    nama_lengkap TEXT NOT NULL,
+    role VARCHAR(20) DEFAULT 'admin', -- 'admin' | 'superadmin'
+    created_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- ============================================================
+-- 3. SEED DATA AKUN DEMO ADMIN & SUPERADMIN
+-- ============================================================
+INSERT INTO public.tb_user (username, password, nama_lengkap, role)
+VALUES 
+    ('admin', crypt('admin123', gen_salt('bf')), 'Administrator SMKN 1 Kepanjen', 'admin'),
+    ('superadmin', crypt('super123', gen_salt('bf')), 'Super Admin Utama', 'superadmin')
+ON CONFLICT (username) DO NOTHING;
+
+-- ============================================================
+-- 4. FUNGSI RPC VERIFIKASI LOGIN USER (ADMIN & SUPERADMIN)
+-- ============================================================
+CREATE OR REPLACE FUNCTION verify_login_user(p_username TEXT, p_password TEXT)
+RETURNS TABLE (
+    id UUID,
+    username VARCHAR,
+    nama_lengkap TEXT,
+    role VARCHAR
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT u.id, u.username, u.nama_lengkap, u.role
+    FROM public.tb_user u
+    WHERE u.username = p_username
+      AND u.password = crypt(p_password, u.password);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+=======
+-- ============================================================
+-- STRUKTUR TABEL ABSENSI SISWA (HADIR, IZIN, SAKIT, GPS)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.tb_absensi_siswa (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    id_siswa UUID REFERENCES public.tb_siswa(id) ON DELETE CASCADE,
+    tanggal DATE DEFAULT CURRENT_DATE NOT NULL,
+    jam_masuk TIME,
+    jam_pulang TIME,
+    status VARCHAR(20) DEFAULT 'hadir', -- 'hadir' | 'izin' | 'sakit' | 'alpa'
+    lokasi_masuk TEXT,
+    lokasi_pulang TEXT,
+    foto_masuk TEXT,
+    foto_pulang TEXT,
+    keterangan_izin TEXT,
+    foto_surat TEXT,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    
+    -- Memastikan 1 siswa hanya memiliki 1 baris record absensi per hari
+    CONSTRAINT unique_siswa_tanggal UNIQUE (id_siswa, tanggal)
+);
+====
+-- MATIKAN RLS AGAR APEX / REACT BISA MEMASUKKAN DATA DENGAN LANCAR
+ALTER TABLE public.tb_absensi_siswa DISABLE ROW LEVEL SECURITY;
+
+-- PASTIKAN KOLOM FOTO & LOKASI TERSEDIA
+ALTER TABLE public.tb_absensi_siswa 
+ADD COLUMN IF NOT EXISTS foto_masuk TEXT,
+ADD COLUMN IF NOT EXISTS foto_pulang TEXT,
+ADD COLUMN IF NOT EXISTS lokasi_masuk TEXT,
+ADD COLUMN IF NOT EXISTS lokasi_pulang TEXT;
++====
+-- TAMBAHKAN KOLOM MODE KERJA (WFO / WFA)
+ALTER TABLE public.tb_absensi_siswa 
+ADD COLUMN IF NOT EXISTS mode_kerja VARCHAR(10) DEFAULT 'wfo';
+====
+-- Tambahkan kolom id_industri ke tb_siswa
+ALTER TABLE public.tb_siswa 
+ADD COLUMN IF NOT EXISTS id_industri UUID REFERENCES public.tb_industri(id);
+
+-- Contoh update data siswa Amira ke PT. Bagus Java IT Next Gen
+UPDATE public.tb_siswa 
+SET id_industri = '11111111-1111-1111-1111-111111111111'
+WHERE nisn = '0123456789';
+============
+
+tambahkan 6 nama siswa ini 
+1. Tegar Java Pratama => NISN 0111111111
+2. Hanan Alvaro Arsaq => NISN 0222222222
+3. Cheara Savina Pertiwi => NISN 0333333333
+4. Widyanah jurusan => NISN 0444444444
+5. Alfin Nur Indah Sari => NISN 0555555555
+6. Evie Nikmatul Wahidah => NISN 0666666666
+ada nisn di sebelah namanya, 6 nama siswa di atas jurusannya semua Rekayasa Perangkat Lunak, dan nama Industrinya semua PT. Bagus Java IT Next Gen
+bantu mbak Ni, buat input ke dalam database supabase
+==========
+DO $$
+DECLARE
+    v_id_jurusan UUID;
+    v_id_industri UUID;
+    v_id_guru UUID;
+    rec_siswa RECORD;
+BEGIN
+    -- 1. Ambil ID Jurusan (Rekayasa Perangkat Lunak)
+    SELECT id INTO v_id_jurusan 
+    FROM public.tb_jurusan 
+    WHERE nama_jurusan ILIKE '%Rekayasa Perangkat Lunak%' 
+    LIMIT 1;
+
+    -- 2. Ambil ID Industri (PT. Bagus Java IT Next Gen)
+    SELECT id INTO v_id_industri 
+    FROM public.tb_industri 
+    WHERE nama_industri ILIKE '%Bagus Java%' 
+    LIMIT 1;
+
+    -- 3. Ambil ID Guru Pembimbing (Bagus Java, S.Kom.)
+    SELECT id INTO v_id_guru 
+    FROM public.tb_guru 
+    LIMIT 1;
+
+    -- 4. Tabel Temporer untuk 6 Siswa Baru
+    CREATE TEMP TABLE temp_new_siswa (
+        nisn VARCHAR(20),
+        nama_lengkap TEXT,
+        username VARCHAR(50),
+        password_hash TEXT
+    ) ON COMMIT DROP;
+
+    INSERT INTO temp_new_siswa (nisn, nama_lengkap, username, password_hash) VALUES
+    ('0111111111', 'Tegar Java Pratama', 'tegar', '$2a$06$s8qvS3NcQPrhIxaiOVY./KG'),
+    ('0222222222', 'Hanan Alvaro Arsaq', 'hanan', '$2a$06$s8qvS3NcQPrhIxaiOVY./KG'),
+    ('0333333333', 'Cheara Savina Pertiwi', 'cheara', '$2a$06$s8qvS3NcQPrhIxaiOVY./KG'),
+    ('0444444444', 'Widyanah', 'widyanah', '$2a$06$s8qvS3NcQPrhIxaiOVY./KG'),
+    ('0555555555', 'Alfin Nur Indah Sari', 'alfin', '$2a$06$s8qvS3NcQPrhIxaiOVY./KG'),
+    ('0666666666', 'Evie Nikmatul Wahidah', 'evie', '$2a$06$s8qvS3NcQPrhIxaiOVY./KG');
+
+    -- 5. Loop Input ke tb_siswa & tb_guru_rolling
+    FOR rec_siswa IN SELECT * FROM temp_new_siswa LOOP
+        IF NOT EXISTS (SELECT 1 FROM public.tb_siswa WHERE nisn = rec_siswa.nisn) THEN
+            
+            -- Insert ke tb_siswa
+            WITH new_s AS (
+                INSERT INTO public.tb_siswa (
+                    nisn, 
+                    nama_lengkap, 
+                    id_jurusan, 
+                    username, 
+                    password, 
+                    id_industri
+                )
+                VALUES (
+                    rec_siswa.nisn, 
+                    rec_siswa.nama_lengkap, 
+                    v_id_jurusan, 
+                    rec_siswa.username, 
+                    rec_siswa.password_hash, 
+                    v_id_industri
+                )
+                RETURNING id
+            )
+            -- Insert ke tb_guru_rolling
+            INSERT INTO public.tb_guru_rolling (
+                id_guru, 
+                id_siswa, 
+                id_industri, 
+                tahun_ajaran, 
+                status_aktif
+            )
+            SELECT 
+                v_id_guru, 
+                new_s.id, 
+                v_id_industri, 
+                '2026/2027', 
+                TRUE
+            FROM new_s;
+
+        END IF;
+    END LOOP;
+
+END $$;
+++++++++++++++
+-- 1. Pastikan ekstensi pgcrypto aktif di Supabase
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- 2. Update Username & Password Hashed khusus untuk 6 Siswa Baru Sesuai Aturan Kombinasi
+UPDATE public.tb_siswa
+SET 
+    -- Username: Nama depan huruf kecil (contoh: 'tegar')
+    username = LOWER(split_part(nama_lengkap, ' ', 1)),
+    
+    -- Password: Hash bcrypt dari 4 Digit NISN + 2 Huruf Nama Depan (contoh: '0111TE')
+    password = crypt(
+        SUBSTRING(nisn FROM 1 FOR 4) || UPPER(SUBSTRING(split_part(nama_lengkap, ' ', 1) FROM 1 FOR 2)),
+        gen_salt('bf')
+    )
+WHERE nisn IN (
+    '0111111111',
+    '0222222222',
+    '0333333333',
+    '0444444444',
+    '0555555555',
+    '0666666666'
+);
+
+==============
+
+-- 1. Mengizinkan kolom presensi bernilai NULL (karena Izin/Sakit tidak membutuhkan foto & GPS)
+ALTER TABLE public.tb_absensi_siswa 
+  ALTER COLUMN waktu_masuk DROP NOT NULL,
+  ALTER COLUMN waktu_pulang DROP NOT NULL,
+  ALTER COLUMN latitude DROP NOT NULL,
+  ALTER COLUMN longitude DROP NOT NULL,
+  ALTER COLUMN foto_masuk DROP NOT NULL,
+  ALTER COLUMN foto_pulang DROP NOT NULL,
+  ALTER COLUMN mode_kerja DROP NOT NULL;
+
+-- 2. Memastikan RLS memperbolehkan insert & select data absensi
+ALTER TABLE public.tb_absensi_siswa DISABLE ROW LEVEL SECURITY;
+=========
+
+-- MENGHUBUNGKAN SELURUH SISWA KE GURU BAGUS JAVA DI TB_GURU_ROLLING
+DO $$
+DECLARE
+    v_id_guru UUID;
+    v_id_industri UUID;
+BEGIN
+    -- 1. Ambil ID Guru
+    SELECT id INTO v_id_guru FROM public.tb_guru LIMIT 1;
+    
+    -- 2. Ambil ID Industri
+    SELECT id INTO v_id_industri FROM public.tb_industri LIMIT 1;
+
+    -- 3. Masukkan relasi ke tb_guru_rolling jika belum ada
+    INSERT INTO public.tb_guru_rolling (id_guru, id_siswa, id_industri, tahun_ajaran, status_aktif)
+    SELECT 
+        v_id_guru, 
+        s.id, 
+        COALESCE(s.id_industri, v_id_industri), 
+        '2026/2027', 
+        TRUE
+    FROM public.tb_siswa s
+    WHERE NOT EXISTS (
+        SELECT 1 FROM public.tb_guru_rolling gr WHERE gr.id_siswa = s.id
+    );
+END $$;
+=====
+-- SINKRONISASI RELASI GURU PEMBIMBING DENGAN SISWA DI TB_GURU_ROLLING
+DO $$
+DECLARE
+    v_id_guru UUID;
+    v_id_industri UUID;
+BEGIN
+    -- 1. Ambil ID Guru (Pak Bagus)
+    SELECT id INTO v_id_guru FROM public.tb_guru LIMIT 1;
+    
+    -- 2. Ambil ID Industri Default
+    SELECT id INTO v_id_industri FROM public.tb_industri LIMIT 1;
+
+    -- 3. Hubungkan seluruh siswa ke Pak Bagus jika belum terhubung
+    INSERT INTO public.tb_guru_rolling (id_guru, id_siswa, id_industri, tahun_ajaran, status_aktif)
+    SELECT 
+        v_id_guru, 
+        s.id, 
+        COALESCE(s.id_industri, v_id_industri), 
+        '2026/2027', 
+        TRUE
+    FROM public.tb_siswa s
+    WHERE NOT EXISTS (
+        SELECT 1 FROM public.tb_guru_rolling gr WHERE gr.id_siswa = s.id
+    );
+END $$;
+====
+-- 1. MATIKAN HAK RLS SEMENTARA AGAR QUERY DASHBOARD GURU TIDAK DIBLOKIR SUPABASE
+ALTER TABLE IF EXISTS public.tb_siswa DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_guru DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_guru_rolling DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_absensi_siswa DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_jurusan DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_industri DISABLE ROW LEVEL SECURITY;
+
+-- 2. PASTIIN KOLOM status_konfirmasi TERSEDIA DI TABEL ABSENSI UNTUK FITUR ACC GURU
+ALTER TABLE public.tb_absensi_siswa 
+ADD COLUMN IF NOT EXISTS status_konfirmasi VARCHAR(20) DEFAULT 'MENUNGGU';
+
+-- 3. AUTOMATIS HUBUNGKAN SEMUA SISWA KE GURU PEMBIMBING
+INSERT INTO public.tb_guru_rolling (id_guru, id_siswa, id_industri, tahun_ajaran, status_aktif)
+SELECT 
+    (SELECT id FROM public.tb_guru LIMIT 1),
+    s.id,
+    COALESCE(s.id_industri, (SELECT id FROM public.tb_industri LIMIT 1)),
+    '2026/2027',
+    TRUE
+FROM public.tb_siswa s
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.tb_guru_rolling gr WHERE gr.id_siswa = s.id
+);
+=====
+
+-- 1. MATIKAN HAK RLS SEMENTARA AGAR QUERY DASHBOARD GURU TIDAK DIBLOKIR SUPABASE
+ALTER TABLE IF EXISTS public.tb_siswa DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_guru DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_guru_rolling DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_absensi_siswa DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_jurusan DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.tb_industri DISABLE ROW LEVEL SECURITY;
+
+-- 2. PASTIIN KOLOM status_konfirmasi TERSEDIA DI TABEL ABSENSI UNTUK FITUR ACC GURU
+ALTER TABLE public.tb_absensi_siswa 
+ADD COLUMN IF NOT EXISTS status_konfirmasi VARCHAR(20) DEFAULT 'MENUNGGU';
+
+-- 3. AUTOMATIS HUBUNGKAN SEMUA SISWA KE GURU PEMBIMBING
+INSERT INTO public.tb_guru_rolling (id_guru, id_siswa, id_industri, tahun_ajaran, status_aktif)
+SELECT 
+    (SELECT id FROM public.tb_guru LIMIT 1),
+    s.id,
+    COALESCE(s.id_industri, (SELECT id FROM public.tb_industri LIMIT 1)),
+    '2026/2027',
+    TRUE
+FROM public.tb_siswa s
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.tb_guru_rolling gr WHERE gr.id_siswa = s.id
+);
+====
+-- 1. Buat Tabel Master Kelas
+CREATE TABLE IF NOT EXISTS tb_kelas (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    nama_kelas VARCHAR(50) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2. Tambahkan Relasi (Foreign Key) id_kelas ke Tabel tb_siswa
+ALTER TABLE tb_siswa 
+ADD COLUMN IF NOT EXISTS id_kelas BIGINT REFERENCES tb_kelas(id) ON DELETE SET NULL;
+
+-- 3. Isi Data Awal Kelas
+INSERT INTO tb_kelas (nama_kelas) VALUES 
+('XI RPL 1'),
+('XI RPL 2'),
+('XI RPL 3'),
+('XI RPL 4')
+ON CONFLICT DO NOTHING;
+=========
+-- 1. Matikan RLS tb_kelas agar sama persis seperti tabel lainnya (UNRESTRICTED)
+ALTER TABLE tb_kelas DISABLE ROW LEVEL SECURITY;
+
+-- 2. Pastikan kolom relasi id_kelas ada di tb_siswa
+ALTER TABLE tb_siswa 
+ADD COLUMN IF NOT EXISTS id_kelas BIGINT REFERENCES tb_kelas(id) ON DELETE SET NULL;
+=====
+-- 1. Mengizinkan akses penuh (SELECT, INSERT, UPDATE, DELETE) pada tabel tb_app_setting
+DROP POLICY IF EXISTS "Allow all operational for app setting" ON tb_app_setting;
+
+CREATE POLICY "Allow all operational for app setting"
+ON tb_app_setting
+FOR ALL
+USING (true)
+WITH CHECK (true);
+===
+ALTER TABLE tb_app_setting DISABLE ROW LEVEL SECURITY;
+===
+ALTER TABLE public.tb_user DISABLE ROW LEVEL SECURITY;
+========
+CREATE POLICY "Izinkan Akses Baca User" 
+ON public.tb_user 
+FOR SELECT 
+USING (true);
+
+CREATE POLICY "Izinkan Simpan User" 
+ON public.tb_user 
+FOR INSERT 
+WITH CHECK (true);
+
+CREATE POLICY "Izinkan Update User" 
+ON public.tb_user 
+FOR UPDATE 
+USING (true);
+
+CREATE POLICY "Izinkan Hapus User" 
+ON public.tb_user 
+FOR DELETE 
+USING (true);
+=========
+-- Mengubah seluruh data HADIR lama yang masih berstatus MENUNGGU menjadi DISETUJUI
+UPDATE tb_absensi_siswa
+SET status_konfirmasi = 'DISETUJUI'
+WHERE LOWER(status) = 'hadir' AND status_konfirmasi = 'MENUNGGU';
+===
+UPDATE tb_absensi_siswa
+SET status_konfirmasi = 'DISETUJUI'
+WHERE LOWER(status) = 'hadir' AND status_konfirmasi = 'MENUNGGU';
